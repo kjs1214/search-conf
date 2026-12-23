@@ -19,9 +19,10 @@ from gaps.io import CATS, GAPS, read_jsonl, sample  # noqa: E402
 from gaps.text import em_f1  # noqa: E402
 
 TEXT = {"own": "the benchmark's own paragraphs", "wiki18": "all of Wikipedia (2018)"}
-CONDS = ["s0", "2", "2r", "2f"]
+CONDS = ["s0", "2", "2r", "2b", "2f"]
 DIFFS = [("2", "s0", "all"), ("2", "s0", "NP"), ("2", "s0", "gaps"), ("2f", "2", "gaps"), ("2r", "2", "gaps"),
-         ("2f", "2r", "gaps"), ("2r", "s0", "gaps"), ("2f", "s0", "gaps"), ("2r", "2", "NP")]
+         ("2f", "2r", "gaps"), ("2r", "s0", "gaps"), ("2f", "s0", "gaps"), ("2r", "2", "NP"),
+         ("2f", "2b", "gaps"), ("2b", "2r", "gaps"), ("2b", "s0", "gaps"), ("2b", "2", "NP")]
 B = 4000
 
 
@@ -112,8 +113,8 @@ def one_corpus(corpus, runs, w):
     shares = ", ".join("{} {:.1f}%".format(c, 100 * w["all"][c]) for c in CATS)
     L = [f"# Passages: {TEXT[corpus]} ({corpus})", "",
          f"Prompts {prompts.VERSION}; {len(qs)} questions of the {runs[0].cfg['split']} half ({sizes}); weights {shares}.",
-         "s0 passages only; 2 KB and passages; 2r = 2 + go back to the KB; 2f = 2 with the missing facts in the KB "
-         "(gap questions only).", ""]
+         "s0 passages only; 2 KB and passages; 2r = 2 + go back to the KB; 2b = every step shows the KB and the passages; "
+         "2f = 2 with the missing facts in the KB (gap questions only).", ""]
 
     L += ["## 1. Records", ""]
     rows = []
@@ -171,10 +172,11 @@ def one_corpus(corpus, runs, w):
     L += ["## 5. What the agents did (mean of the models, not weighted)", "",
           "opened X / D: the KB entry of the question's entity / of the bridge entity was shown. fact 1 / 2 read: "
           + ("the passage of the first / second fact was shown with its value." if corpus == "own" else
-             "a passage that names the subject and the value of the first / second fact was shown."), ""]
+             "a passage that names the subject and the value of the first / second fact was shown.")
+          + " A find of 2b counts as a kb_lookup and as a search.", ""]
     rows = []
     opened = lambda k: lambda q, v: any(q[k]["id"] in l["ids"] and l["how"] == "exact" for l in v["lookups"])
-    count = lambda t: lambda q, v: v["calls"].get(t, 0)
+    count = lambda t: lambda q, v: v["calls"].get(t, 0) + (v["calls"].get("find", 0) if t != "read" else 0)
     for c in CONDS:
         for where in CATS:
             e = [(q, r.ep[(q["qid"], c)]) for q in qs if q["cat"] == where for r in runs if (q["qid"], c) in r.ep]
@@ -182,7 +184,7 @@ def one_corpus(corpus, runs, w):
                 continue
             m = lambda f: float(np.mean([f(q, v) for q, v in e]))
             rows.append([c, where, *(f"{m(count(t)):.2f}" for t in ("kb_lookup", "search", "read")),
-                         *(f"{100 * m(f):.0f}%" for f in (lambda q, v: "search" not in v["calls"], opened("x"), opened("d"),
+                         *(f"{100 * m(f):.0f}%" for f in (lambda q, v: not count("search")(q, v), opened("x"), opened("d"),
                                                          lambda q, v: v["saw"][0] is not None,
                                                          lambda q, v: v["saw"][1] is not None, lambda q, v: v["unknown"]))])
     L += table(["condition", "questions", "kb_lookup", "search", "read", "never searched", "opened X", "opened D",

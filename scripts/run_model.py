@@ -32,7 +32,7 @@ def main():
         ap.add_argument(k, required=True)
     ap.add_argument("--corpus", default="own", choices=["own", "wiki18"])
     ap.add_argument("--base-url", default="http://localhost:8000/v1")
-    ap.add_argument("--conds", default="s0,2,2r,2f")
+    ap.add_argument("--conds", default="s0,2,2r,2f,2b")
     ap.add_argument("--n", type=int, default=150, help="questions per category")
     ap.add_argument("--split", default="dev")
     ap.add_argument("--seed", type=int, default=1)

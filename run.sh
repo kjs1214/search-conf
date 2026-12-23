@@ -13,8 +13,13 @@ tag_of () { basename "$1" | tr '[:upper:]' '[:lower:]'; }
 dir_of () { if [ "$2" = own ]; then echo "$RUNS_DIR/$(tag_of "$1")"; else echo "$RUNS_DIR/$2/$(tag_of "$1")"; fi; }   # model, corpus
 port_of () { if [ "$1" = own ]; then echo "$RETRIEVER_PORT"; else echo $(( RETRIEVER_PORT + 1 )); fi; }
 dirs () { local c m; DIRS=(); for c in "$@"; do for m in $MODELS; do DIRS+=("$(dir_of "$m" "$c")"); done; done; }
-report () { dirs $CORPORA; "$PY" scripts/report.py "${DIRS[@]}" --data "$DATA_DIR" --out "$RUNS_DIR/report.md"; }
-if [ -n "${REPORT_ONLY:-}" ]; then report; exit; fi
+report () {      # the tables for these corpora
+  dirs "$@"
+  "$PY" scripts/report.py "${DIRS[@]}" --data "$DATA_DIR" --out "$RUNS_DIR/report.md" || return 1
+  "$PY" scripts/losses.py "${DIRS[@]}" --data "$DATA_DIR" --out "$RUNS_DIR/losses.md" \
+    || echo "[run] scripts/losses.py failed; the report above is complete"
+}
+if [ -n "${REPORT_ONLY:-}" ]; then report $CORPORA; exit; fi
 SEARCH_PIDS=()
 # KEEP_SEARCH=1 leaves the search servers up for the next run.sh of the same job (the wiki-18 index takes minutes to load)
 trap 'kill_llm; [ -z "${KEEP_SEARCH:-}" ] && [ ${#SEARCH_PIDS[@]} -gt 0 ] && kill "${SEARCH_PIDS[@]}" 2>/dev/null' EXIT
@@ -83,6 +88,7 @@ run_model () {   # model, corpus
 }
 judge () { "$PY" scripts/judge.py "${DIRS[@]}" --data "$DATA_DIR" --model "$JUDGE" --base-url "http://localhost:$PORT/v1" --workers "$WORKERS" "$@"; }
 
+DONE=""
 for c in $CORPORA; do          # one experiment after the other, with a report after each
   for m in $MODELS; do
     step "$c: $(tag_of "$m")"
@@ -96,7 +102,8 @@ for c in $CORPORA; do          # one experiment after the other, with a report a
   elif serve "$JUDGE"; then judge || FAIL=1
   else echo "[run] judge: FAILED (server)"; FAIL=1; fi
   step "REPORT after $c"
-  report || FAIL=1
+  DONE="$DONE $c"
+  report $DONE || FAIL=1
 done
 stop_llm
 echo "[run] $(( (SECONDS - T0) / 60 )) min, failed: $FAIL   report: $RUNS_DIR/report.md"

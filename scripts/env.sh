@@ -9,7 +9,7 @@ export MODELS=${MODELS:-"Qwen/Qwen3-14B Qwen/Qwen2.5-32B-Instruct microsoft/phi-
 export CORPORA=${CORPORA:-"own wiki18"}                     # which passages are searched: one experiment with each
 export WIKI18_DIR=${WIKI18_DIR:-$WORK/wiki18}               # wiki-18 passages and their E5 index (scripts/get_wiki18.py)
 export JUDGE=${JUDGE:-Qwen/Qwen3-32B}                       # reads the answers that are not the reference by rule
-export CONDS=${CONDS:-s0,2,2r,2f} N=${N:-150} SPLIT=${SPLIT:-dev} SEED=${SEED:-1}
+export CONDS=${CONDS:-s0,2,2r,2f,2b} N=${N:-150} SPLIT=${SPLIT:-dev} SEED=${SEED:-1}
 export TOPK=${TOPK:-3} BUDGET=${BUDGET:-15} WORKERS=${WORKERS:-32}
 export PORT=${PORT:-8000} RETRIEVER_PORT=${RETRIEVER_PORT:-8100}      # wiki18 is searched on the port after it
 export TP=${TP:-1} MAX_LEN=${MAX_LEN:-16384} GPU_MEM=${GPU_MEM:-0.92}

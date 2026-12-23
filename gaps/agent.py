@@ -132,6 +132,18 @@ class Episode:
             if self.saw[i] is None and states(fact, pid, text, self.own):
                 self.saw[i] = len(self.steps)
 
+    def passages(self, query: str) -> str:
+        """The first passages for a query, as the agent reads them."""
+        self.queries[key(query)] = None
+        blocks = []
+        for d in self.search.search(query, k=self.topk):
+            text = f"{d['title']}. {d['text']}"
+            shown = text[:SHOWN] + (f" ... [cut; read P{d['id']} for the rest]" if len(text) > SHOWN else "")
+            self.seen.add(d["id"])
+            self.note(d["id"], shown)
+            blocks.append(f"[P{d['id']}] {shown}")
+        return "\n\n".join(blocks) or "No passages found."
+
     def call(self, name: str, args: dict) -> str:
         if name not in self.tools:
             return f'Error: tool "{name}" is not available.'
@@ -139,21 +151,24 @@ class Episode:
             text, rec = self.view.lookup(first_arg(args, "entity", "name", "subject", "_"))
             self.lookups.append(dict(rec, step=len(self.steps)))
             return text
+        if name == "find":                   # kb_lookup and search in one step
+            entity = first_arg(args, "entity", "name", "subject", "_").strip()
+            fact = next((str(args[k]).strip() for k in ("fact", "need", "relation", "query") if args.get(k)), "")
+            query = entity if key(fact) == key(entity) else f"{entity} {fact}".strip()
+            if key(query) in self.queries:
+                self.repeats += 1
+                return ("You already ran this exact find; its results are above. Try different words, or read a "
+                        "passage in full.")
+            text, rec = self.view.lookup(entity)
+            self.lookups.append(dict(rec, step=len(self.steps)))
+            return f"KB:\n{text}\n\nPassages:\n{self.passages(query)}"
         if name == "search":
             query = first_arg(args, "query", "q", "_").strip()
             if key(query) in self.queries:
                 self.repeats += 1
                 return ("You already ran this exact search; its results are above. Try different words, or read a "
                         "passage in full.")
-            self.queries[key(query)] = None
-            blocks = []
-            for d in self.search.search(query, k=self.topk):
-                text = f"{d['title']}. {d['text']}"
-                shown = text[:SHOWN] + (f" ... [cut; read P{d['id']} for the rest]" if len(text) > SHOWN else "")
-                self.seen.add(d["id"])
-                self.note(d["id"], shown)
-                blocks.append(f"[P{d['id']}] {shown}")
-            return "\n\n".join(blocks) or "No passages found."
+            return self.passages(query)
         m = re.search(r"\d+", first_arg(args, "passage_id", "passage", "id", "_"))
         pid = int(m.group()) if m else None
         if pid is None or pid not in self.seen:

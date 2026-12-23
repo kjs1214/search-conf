@@ -1,4 +1,5 @@
 """Checks before any model runs (CPU, a second): the KB tool and the conditions on a toy KB."""
+import hashlib
 import io
 import json
 import lzma
@@ -102,6 +103,10 @@ def main():
         assert prompts.system("2", 3) == prompts.system("2f", 3), "2f differs from 2 in the KB only"
         assert prompts.system("2r", 3).replace(prompts.BACK, "") == prompts.system("2", 3)
         assert "KB" not in prompts.system("s0", 3) and prompts.tools("s0") == ["search", "read"]
+        assert prompts.tools("2b") == ["find", "read"] and "kb_lookup" not in prompts.system("2b", 3)
+        texts = "\n".join(prompts.system(c, 3) for c in ("s0", "2", "2r", "2f"))
+        assert prompts.VERSION != "g1" or hashlib.sha256(texts.encode()).hexdigest()[:16] == "65daba660d744353", \
+            "the texts of version g1 have changed: records made before and after would be mixed"
         assert parse_turn('<action>{"tool": "search", "args": {"query": "a"}}') == \
             ("action", '{"tool": "search", "args": {"query": "a"}}', True)
         assert parse_turn("x")[0] == "none" and parse_turn("<think><answer>a</answer></think><answer>b</answer>")[1] == "b"
@@ -119,6 +124,16 @@ def main():
         assert "not available" in r["messages"][3]["content"] and r["unknown"] and not r["rule"]
         r = Episode(Script(*[act("search", query=str(i)) for i in range(4)], "<answer>Rome</answer>"), Docs(), v, "2", q, budget=3).run()
         assert r["finish"] == "budget" and r["rule"] and r["calls"] == {"search": 3}
+        s = Script(act("find", entity="The Partner (1978 film)", fact="director"), act("find", entity="The Partner (1978 film)",
+                   fact="Director"), act("search", query="a"), act("find", entity="Bob Roe", fact="place of birth"),
+                   act("find", fact="Bob Roe"), "<answer>Rome</answer>")
+        r = Episode(s, Docs(), v, "2b", q).run()
+        first, again, other, last, short = s.heard[1:6]
+        assert first.startswith('Observation:\nKB:\n"The Partner (1978 film)" is in the KB but has no facts.\n\nPassages:\n[P0] ')
+        assert "exact find" in again and "not available" in other and "Bob Roe | place of birth | Rome" in last and "[P1] " in last
+        assert "Bob Roe | place of birth | Rome" in short and r["queries"][1:] == ["bob roe place of birth", "bob roe"]
+        assert r["rule"] and r["calls"] == {"find": 4, "search": 1} and r["repeats"] == 1 and r["saw"] == [0, 0]
+        assert [x["ids"] for x in r["lookups"]] == [["Q2"], ["Q3"], ["Q3"]] and [x["step"] for x in r["lookups"]] == [0, 3, 4]
         r = Episode(Script("a", "b", "c"), Docs(), v, "2", q).run()
         assert r["finish"] == "format" and r["prediction"] == "unknown"
 

@@ -39,9 +39,11 @@ Inputs are downloaded at fixed revisions and checked (`scripts/get_data.py`).
 | episodes | `scripts/run_model.py`, `gaps/agent.py`, `gaps/prompts.py` | `runs/<model>/`, `runs/wiki18/<model>/` |
 | answers read by one judge model | `scripts/judge.py` | `judge.jsonl` in the same place |
 | tables | `scripts/report.py` | `runs/report.md` |
+| at which step the gap questions are lost | `scripts/losses.py` | `runs/losses.md`, `runs/compact.jsonl.gz` |
 
 Conditions: `s0` text only; `2` KB and text; `2r` = `2` and the instruction to go back to the KB after a passage;
-`2f` = `2` with the missing facts of the question put into the KB.
+`2b` = one tool that shows the KB entry and the passages together in every step; `2f` = `2` with the missing facts of the
+question put into the KB.
 
 CPU check without a model: `MOCK_LLM=1` (a scripted agent and a hashing index; its numbers mean nothing).
 
