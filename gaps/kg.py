@@ -1,0 +1,198 @@
+"""The knowledge base: Wikidata5M, read from the files scripts/build_kg.py wrote, and the agent's one tool on it.
+
+An entity is a Wikidata id. It is shown by one title ("The Silent Partner (1917 film)"); its other names only lead to
+it. No two things are ever merged because they share a name, and a name that leads nowhere is never answered with
+another entity's facts: the names that come close are listed and the agent has to ask for one of them.
+"""
+from __future__ import annotations
+
+import difflib
+import hashlib
+import json
+import os
+import re
+
+import numpy as np
+
+from .text import key, loose, strip_paren
+
+# relations Wikidata states from either side: a parent's "child" is the child's "father" or "mother"
+FAMILY = {"father": ("child",), "mother": ("child",), "child": ("father", "mother"), "spouse": ("spouse",),
+          "sibling": ("sibling",)}
+SEP = " | "
+MAX_FACTS = 150          # facts shown of one entity
+MAX_ENTRIES = 3          # entities shown for one name
+MAX_NAMES = 10           # names listed when none is exactly the one asked for
+
+
+def hash64(s: str) -> int:
+    return int.from_bytes(hashlib.blake2b(s.encode("utf-8", "surrogatepass"), digest_size=8).digest(), "little")
+
+
+class KG:
+    def __init__(self, path: str):
+        with open(os.path.join(path, "meta.json"), encoding="utf-8") as f:
+            self.meta = json.load(f)
+        self.relations = [r[1] for r in self.meta["relations"]]
+        self.rel_code = {r: i for i, r in enumerate(self.relations)}
+        for name in ("title_off", "key_hash", "key_row", "word_hash", "word_row", "qid", "qid_sorted", "qid_order",
+                     "fact_off", "fact_rel", "fact_obj", "back_off", "back_rel", "back_sub"):
+            setattr(self, name, np.load(os.path.join(path, name + ".npy")))
+        with open(os.path.join(path, "titles.bin"), "rb") as f:
+            self._b = f.read()                       # everything is in memory (about 1 GB): lookups take under 1 ms
+
+    # ---- entities
+    def title(self, row: int) -> str:
+        return self._b[int(self.title_off[row]):int(self.title_off[row + 1])].decode("utf-8")
+
+    def id(self, row: int) -> str:
+        return f"Q{int(self.qid[row])}"
+
+    def row(self, qid: str) -> int:
+        """Row of a Wikidata id, -1 if the KB does not have it."""
+        q = int(qid[1:])
+        i = int(np.searchsorted(self.qid_sorted, q))
+        return int(self.qid_order[i]) if i < len(self.qid_sorted) and self.qid_sorted[i] == q else -1
+
+    @staticmethod
+    def _rows(hashes, rows, k: str, limit: int | None = None) -> list[int]:
+        h = np.uint64(hash64(k))
+        a, b = np.searchsorted(hashes, h, "left"), np.searchsorted(hashes, h, "right")
+        if limit is not None:
+            b = min(b, a + limit)
+        return [int(r) for r in rows[a:b]]
+
+    def named(self, kind: str, k: str) -> list[int]:
+        """kind n: a name as written (case aside); l: also accents and punctuation aside; b: titles whose part before
+        the parentheses is k."""
+        return self._rows(self.key_hash, self.key_row, f"{kind}|{k}")
+
+    def n_facts(self, row: int) -> int:
+        return int(self.fact_off[row + 1] - self.fact_off[row])
+
+    def find(self, name: str):
+        """('exact', rows) the entities with this name; ('near', rows) entities whose name is this one up to what
+        stands in parentheses; ('none', [])."""
+        name = (name or "").strip().strip('"').strip()
+        if re.fullmatch(r"Q\d+", name):
+            r = self.row(name)
+            if r >= 0:
+                return "exact", [r]
+        for kind, f in (("n", key), ("l", loose)):
+            k = f(name)
+            rows = self.named(kind, k) if k else []
+            if rows:                                      # its own title goes before a name that only leads to it
+                own = [r for r in rows if f(self.title(r)) == k]
+                return "exact", own or rows
+        base = loose(strip_paren(name))
+        rows = (self.named("l", base) + self.named("b", base)) if base else []
+        return ("near", list(dict.fromkeys(rows))) if rows else ("none", [])
+
+    def close_names(self, name: str, n: int = 3) -> list[str]:
+        """Titles spelled almost like the name (at least one word in common), best first."""
+        q = loose(name)
+        posts = sorted((self._rows(self.word_hash, self.word_row, w, 2001) for w in set(q.split())), key=len)
+        cand: dict[str, str] = {}
+        for rows in posts:
+            for r in rows[:2000]:
+                t = self.title(r)
+                cand.setdefault(loose(t), t)
+            if len(cand) >= 4000:
+                break
+        return [cand[k] for k in difflib.get_close_matches(q, list(cand), n=n, cutoff=0.75)]
+
+    # ---- facts
+    def facts(self, row: int) -> list[tuple[str, str, int]]:
+        """[(subject title, relation, object title)] with the entity as subject, then family facts stated only from
+        the other side ("D | child | X" when the KB has no father or mother of X who is D)."""
+        t = self.title(row)
+        a, b = int(self.fact_off[row]), int(self.fact_off[row + 1])
+        rel, obj = self.fact_rel[a:b], self.fact_obj[a:b]
+        out = [(t, self.relations[int(r)], self.title(int(o))) for r, o in zip(rel, obj)]
+        have = {(self.relations[int(r)], int(o)) for r, o in zip(rel, obj)}
+        a, b = int(self.back_off[row]), int(self.back_off[row + 1])
+        for r, s in zip(self.back_rel[a:b], self.back_sub[a:b]):
+            r, s = self.relations[int(r)], int(s)
+            if not any((x, s) in have for x in FAMILY[r]):
+                out.append((self.title(s), r, t))
+        return out
+
+    def has(self, s: int, relation: str, o: int) -> bool:
+        """Is the fact in the KB, from either side for family relations?"""
+        def one(x, r, y):
+            a, b = int(self.fact_off[x]), int(self.fact_off[x + 1])
+            return bool(((self.fact_rel[a:b] == self.rel_code[r]) & (self.fact_obj[a:b] == y)).any())
+        return one(s, relation, o) or any(one(o, r, s) for r in FAMILY.get(relation, ()))
+
+    def objects(self, s: int, relation: str) -> list[int]:
+        a, b = int(self.fact_off[s]), int(self.fact_off[s + 1])
+        return [int(o) for o in self.fact_obj[a:b][self.fact_rel[a:b] == self.rel_code[relation]]]
+
+
+class View:
+    """The KB one episode sees: Wikidata5M, plus `added` facts in the filled-KB condition.
+    added: [{"id": subject id, "row": its row or -1, "title": its title, "names": [...], "relation": r,
+             "object": object title}]"""
+
+    def __init__(self, kg: KG, added=()):
+        self.kg, self.added = kg, list(added)
+
+    def _added(self, name: str, rows) -> list[dict]:
+        k = {loose(name)}
+        return [f for f in self.added if (f["row"] >= 0 and f["row"] in rows) or
+                (f["row"] < 0 and k & {loose(n) for n in [f["title"], *f["names"]]})]
+
+    def lookup(self, name: str):
+        """(what the agent reads, record)."""
+        kg = self.kg
+        how, rows = kg.find(name)
+        new = self._added(name, rows if how == "exact" else ())
+        if any(f["row"] < 0 for f in new):               # an entity only the added facts know
+            how, rows = "exact", []
+        rec = {"name": name, "how": how, "ids": [kg.id(r) for r in rows[:MAX_NAMES]]}
+        if new:
+            rec["added"] = len(new)
+            rec["ids"] = list(dict.fromkeys(rec["ids"] + [f["id"] for f in new]))
+        if how == "exact":
+            blocks = []
+            for r in rows[:MAX_ENTRIES]:
+                t = kg.title(r)
+                note = "" if loose(t) == loose(name) or name.strip() == kg.id(r) else \
+                    f'("{name}" is listed as another name of {t}.)\n'
+                blocks.append(note + self.entry(r, [f for f in new if f["row"] == r]))
+            lines = [SEP.join((f["title"], f["relation"], f["object"])) for f in new if f["row"] < 0]
+            if lines:
+                blocks.append("\n".join(lines))
+            shown = set(rows[:MAX_ENTRIES])
+            others = [r for r in kg.named("b", loose(strip_paren(name))) if r not in shown] \
+                if strip_paren(name) == name.strip() else []
+            if len(rows) > MAX_ENTRIES or others:
+                blocks.append(self._names("Other entities with this name: ", rows[MAX_ENTRIES:] + others))
+            return "\n\n".join(blocks), rec
+        head = f'No entity named "{name}" in the KB.'
+        if how == "near":
+            return head + "\n" + self._names("Entities with a similar name: ", rows, name), rec
+        close = kg.close_names(name)
+        rec["close"] = close
+        return head + (" Similar names: " + "; ".join(close) if close else ""), rec
+
+    def _names(self, head: str, rows, near: str | None = None) -> str:
+        kg, rows = self.kg, list(dict.fromkeys(rows))
+        if near is None:
+            rows.sort(key=lambda r: (-kg.n_facts(r), r))
+        else:
+            q = loose(near)
+            rows.sort(key=lambda r: (-difflib.SequenceMatcher(None, q, loose(kg.title(r))).ratio(), r))
+        more = f"; and {len(rows) - MAX_NAMES} more" if len(rows) > MAX_NAMES else ""
+        return head + "; ".join(kg.title(r) for r in rows[:MAX_NAMES]) + more
+
+    def entry(self, row: int, added) -> str:
+        """All facts about the entity in the order of their relations; an added fact stands where it would stand if the
+        KB had it, so nothing marks it."""
+        t = self.kg.title(row)
+        facts = sorted([*self.kg.facts(row), *((t, f["relation"], f["object"]) for f in added)],
+                       key=lambda f: f[1].lower())
+        lines = [SEP.join(f) for f in facts[:MAX_FACTS]]
+        if len(facts) > MAX_FACTS:
+            lines.append(f"... and {len(facts) - MAX_FACTS} more facts")
+        return "\n".join(lines) if lines else f'"{t}" is in the KB but has no facts.'

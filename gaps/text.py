@@ -100,3 +100,30 @@ def contains_match(pred: str, gold: str) -> float:
 
 def is_unknown(pred: str | None) -> bool:
     return normalize_answer(pred) in {"", "unknown", "none", "not found", "cannot determine"}
+
+
+# ---- names of entities
+_NOT_WORD = re.compile(r"[\W_]+")
+
+
+def key(s: str | None) -> str:
+    """norm() for names; the short way for the plain ASCII ones (millions of them are keyed when the KB is built)."""
+    s = s or ""
+    if s.isascii() and "  " not in s and "( " not in s and " )" not in s and "\t" not in s:
+        return s.lower().strip()
+    return norm(s)
+
+
+def loose(s: str | None) -> str:
+    """A name without case, accents and punctuation: 'Göran Carmback' and 'goran carmback' are the same."""
+    s = key(s)
+    if not s.isascii():
+        s = "".join(c for c in unicodedata.normalize("NFKD", s) if not unicodedata.combining(c))
+    return " ".join(_NOT_WORD.sub(" ", s).split())
+
+
+def same_answer_by_rule(pred: str | None, golds) -> bool:
+    """The benchmark's own rule: equal to the answer or to one of its other names after normalization.
+    Dates count as equal in any of the usual forms."""
+    p = normalize_answer(pred)
+    return bool(p) and any(p == normalize_answer(g) for g in golds)

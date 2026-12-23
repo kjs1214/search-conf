@@ -2,3 +2,6 @@ numpy
 openai>=1.0
 huggingface_hub
 faiss-cpu
+ijson
+torch
+transformers

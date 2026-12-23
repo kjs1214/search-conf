@@ -23,8 +23,8 @@ def main():
     with open(os.path.join(a.data_dir, "corpus.json"), encoding="utf-8") as f:
         cfg = json.load(f)
     import faiss
-    from sconf.corpus import JsonlCorpus
-    from sconf.dense import DenseSearch, HashEncoder
+    from gaps.corpus import JsonlCorpus
+    from gaps.dense import DenseSearch, HashEncoder
     if a.threads:
         faiss.omp_set_num_threads(a.threads)
     print(f"[retriever] faiss threads: {faiss.omp_get_max_threads()}", flush=True)

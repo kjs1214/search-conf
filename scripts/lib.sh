@@ -101,7 +101,7 @@ start_llm () {
   mkdir -p "$LOG_DIR"
   if llm_ready; then echo "[llm] a server already answers on port $PORT, using it"; LLM_SETTINGS="external server"; return 0; fi
   if [ -n "${MOCK_LLM:-}" ]; then
-    echo "[llm] MOCK_LLM=1: scripted replies instead of a model (pipeline check only)"
+    echo "[llm] MOCK_LLM=1: a scripted agent instead of a model (pipeline check only)"
     "$PY" "$ROOT/scripts/mock_server.py" --port "$PORT" \
       --name "$SERVED_NAME" > "$LOG_DIR/mock_llm.log" 2>&1 &
     LLM_PID=$!

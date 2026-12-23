@@ -1,19 +1,125 @@
-"""Checks of the conversations before any model runs (CPU, a second)."""
-from sconf import cells as C
+"""Checks before any model runs (CPU, a second): the KB tool and the conditions on a toy KB."""
+import io
+import json
+import lzma
+import os
+import subprocess
+import sys
+import tarfile
+import tempfile
 
-docs = [{"title": "T1", "text": "aaa"}, {"title": "T2", "text": "bbb"}]
-M = {(w, k, p): C.messages(w, k, p, "Q?", "the query", [] if k in ("empty", "none") else docs, "CAND")
-     for w, k in C.CELLS for p in C.PROBES}
-assert len(C.CELLS) == 9 and len(M) == 36
-for (w, k, p), m in M.items():
-    assert [x["role"] for x in m] == ["system", "user", "assistant", "user"]
-    assert m[-1]["content"].endswith(C.PROBES[p].format(cand="CAND")), "same probe at the end"
-    assert m[:2] == M[("none", "none", p)][:2], "same opening"
-for k in ("real", "off", "empty"):
-    for p in C.PROBES:
-        o, t = M[("own", k, p)], M[("other", k, p)]
-        s = "<search>the query</search>"
-        assert o[2]["content"] == s and t[2]["content"] == C.ACK
-        assert t[3]["content"] == s + "\n" + o[3]["content"], "own and other differ only in who holds the search"
-assert "earch" not in M[("given", "real", "ptrue")][3]["content"]
-print("[check] conversations ok")
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, ".."))
+from gaps import prompts  # noqa: E402
+from gaps.agent import Episode, parse_action, parse_turn  # noqa: E402
+from gaps.kg import KG, View  # noqa: E402
+
+NAMES = [("Q1", ["partner, the (1917)", "The Partner (1917 film)"], 1), ("Q2", ["The Partner (1978 film)"], 0),
+         ("Q3", ["bob roe", "Bob Roe"], 1), ("Q4", ["Rome"], 0), ("Q5", ["huamn", "Human"], 1),
+         ("Q6", ["Ann Röe", "ann roe"], 0), ("Q7", ["Old Film", "The Lost One"], 0)]
+FACTS = [("Q1", "P57", "Q3"), ("Q3", "P31", "Q5"), ("Q6", "P31", "Q5"), ("Q3", "P40", "Q6"), ("Q3", "P19", "Q4")]
+RELS = ["P57\tdirector\tdirected by", "P31\tinstance of", "P40\tchild\tkid", "P22\tfather", "P25\tmother", "P26\tspouse",
+        "P3373\tsibling", "P19\tplace of birth"]
+
+
+def toy(d):
+    def tar(name, files):
+        with tarfile.open(os.path.join(d, name), "w:gz") as t:
+            for n, lines in files.items():
+                b = "".join(x + "\n" for x in lines).encode()
+                i = tarfile.TarInfo(n)
+                i.size = len(b)
+                t.addfile(i, io.BytesIO(b))
+    tar("names.tgz", {"wikidata5m_entity.txt": ["\t".join([q, *n]) for q, n, _ in NAMES], "wikidata5m_relation.txt": RELS})
+    f = ["\t".join(x) for x in FACTS]
+    tar("facts.tgz", {"wikidata5m_transductive_train.txt": f[:-1], "wikidata5m_transductive_valid.txt": f[-1:],
+                      "wikidata5m_transductive_test.txt": []})
+    with lzma.open(os.path.join(d, "titles.xz"), "wb") as o:
+        o.write(json.dumps({"entities": len(NAMES), "explicit": 0}).encode() + b"\n")
+        o.write(np.array([i for *_, i in NAMES], dtype=np.uint16).tobytes())
+    subprocess.run([sys.executable, os.path.join(HERE, "build_kg.py"), "--triples", os.path.join(d, "facts.tgz"), "--names",
+                    os.path.join(d, "names.tgz"), "--titles", os.path.join(d, "titles.xz"), "--out", os.path.join(d, "kg")],
+                   check=True, stdout=subprocess.DEVNULL)
+    return KG(os.path.join(d, "kg"))
+
+
+class Script:
+    """A model that says what it is told to say."""
+    def __init__(self, *turns):
+        self.turns, self.heard = list(turns), []
+
+    def chat(self, messages, max_tokens=None):
+        self.heard.append(messages[-1]["content"])
+        return self.turns.pop(0)
+
+
+class Docs:
+    docs = [{"id": 0, "title": "The Partner (1978 film)", "text": "It was directed by Bob Roe. " + "x" * 800},
+            {"id": 1, "title": "Bob Roe", "text": "Bob Roe was born in Rome."}]
+
+    def search(self, q, k):
+        return self.docs[:k]
+
+
+def act(tool, **args):
+    return "I do this. <action>" + json.dumps({"tool": tool, "args": args}) + "</action>"
+
+
+def main():
+    with tempfile.TemporaryDirectory() as d:
+        kg = toy(d)
+        v = View(kg)
+        look = lambda n, view=v: view.lookup(n)[0]
+        assert look("the partner (1917 FILM)") == "The Partner (1917 film) | director | Bob Roe"
+        assert "Bob" not in look("The Partner (1923 film)"), "a missing entity is never answered with another one's facts"
+        assert look("The Partner (1923 film)").startswith("No entity named") and "1917 film" in look("The Partner (1923 film)")
+        assert "The Partner (1978 film)" in look("The Partner") and "director" not in look("The Partner")
+        assert "Bob Roe | place of birth | Rome" in look("Bob Roe")
+        assert "Bob Roe | child | Ann Röe" in look("Ann Roe"), "a family fact is seen from both sides"
+        assert "Human" in look("Bob Roe") and "huamn" not in look("Bob Roe"), "readable names"
+        assert look("The Lost One").startswith('("The Lost One" is listed as another name of Old Film.)')
+        assert "Similar names: Bob Roe" in look("Bob Rowe") and "Similar" not in look("Zzz")
+        assert look("Q3") == look("Bob Roe") and look("").startswith("No entity")
+        x, b, y = (kg.row(q) for q in ("Q2", "Q3", "Q4"))
+        assert kg.has(b, "place of birth", y) and not kg.has(x, "director", b) and kg.has(kg.row("Q6"), "father", b)
+        q = {"qid": "q", "cat": "NA", "question": "Where was the director of The Partner (1978 Film) born?", "answer": "Rome",
+             "golds": ["Rome", "Roma"], "passages": [0, 1], "d": {"label": "Bob Roe", "title": "Bob Roe"}, "y": {"label": "Rome"},
+             "added": [{"id": "Q2", "row": x, "title": kg.title(x), "names": ["The Partner (1978 film)"], "relation": "director",
+                        "object": "Bob Roe"}]}
+        full = View(kg, q["added"])
+        assert "The Partner (1978 film) | director | Bob Roe" in look("The Partner (1978 film)", full)
+        assert "director" not in look("The Partner (1978 film)") and look("Bob Roe", full) == look("Bob Roe")
+        gone = View(kg, [{"id": "Q99", "row": -1, "title": "New Film (2020)", "names": ["New Film (2020)", "New Film"], "relation": "director",
+                          "object": "Bob Roe"}])
+        assert look("New Film (2020)", gone) == look("new film", gone) == "New Film (2020) | director | Bob Roe"
+        assert look("New Film", v).startswith("No entity") and gone.lookup("New Film")[1]["ids"] == ["Q99"]
+
+        assert prompts.system("2", 3) == prompts.system("2f", 3), "2f differs from 2 in the KB only"
+        assert prompts.system("2r", 3).replace(prompts.BACK, "") == prompts.system("2", 3)
+        assert "KB" not in prompts.system("s0", 3) and prompts.tools("s0") == ["search", "read"]
+        assert parse_turn('<action>{"tool": "search", "args": {"query": "a"}}') == \
+            ("action", '{"tool": "search", "args": {"query": "a"}}', True)
+        assert parse_turn("x")[0] == "none" and parse_turn("<think><answer>a</answer></think><answer>b</answer>")[1] == "b"
+        assert parse_action("{'tool': 'read', 'args': {'passage_id': 'P1'}}") == ("read", {"passage_id": "P1"})
+
+        s = Script(act("kb_lookup", entity="The Partner (1978 film)"), act("search", query="The Partner director"),
+                   act("search", query="the partner DIRECTOR"), act("read", passage_id="P0"), act("read", passage_id="P7"),
+                   "no tag", act("kb_lookup", entity="Bob Roe"), "<answer>Roma</answer>")
+        r = Episode(s, Docs(), v, "2r", q).run()
+        assert r["rule"] and r["finish"] == "answer" and r["saw"] == [1, 1] and r["repeats"] == 1 and r["format_errors"] == 1
+        assert r["calls"] == {"kb_lookup": 2, "search": 2, "read": 2} and "P0 for the rest" in s.heard[2] and \
+            s.heard[5].startswith("Observation:\nError: read takes") and s.heard[6] == prompts.FORMAT_ERROR
+        assert "place of birth | Rome" in s.heard[7] and r["lookups"][1]["ids"] == ["Q3"]
+        r = Episode(Script(act("kb_lookup", entity="Rome"), "<answer>unknown</answer>"), Docs(), v, "s0", q).run()
+        assert "not available" in r["messages"][3]["content"] and r["unknown"] and not r["rule"]
+        r = Episode(Script(*[act("search", query=str(i)) for i in range(4)], "<answer>Rome</answer>"), Docs(), v, "2", q, budget=3).run()
+        assert r["finish"] == "budget" and r["rule"] and r["calls"] == {"search": 3}
+        r = Episode(Script("a", "b", "c"), Docs(), v, "2", q).run()
+        assert r["finish"] == "format" and r["prediction"] == "unknown"
+    print("[check] KB tool and conditions ok")
+
+
+if __name__ == "__main__":
+    main()
