@@ -167,6 +167,7 @@ class DenseSearch:
         self.max_batch, self.wait = max_batch, wait_ms / 1000.0
         self.n_queries = self.n_batches = 0
         self.busy = 0.0
+        self.known: dict[tuple, list[int]] = {}         # the same query is asked again by other conditions and models
         self._q: queue.Queue = queue.Queue()
         threading.Thread(target=self._loop, daemon=True).start()
 
@@ -207,7 +208,10 @@ class DenseSearch:
         return p.ids
 
     def top_ids(self, query: str, n: int) -> list[int]:
-        return self._top(query, min(int(n), self.MAX_N))
+        n = min(int(n), self.MAX_N)
+        if (query, n) in self.known:
+            return self.known[query, n]
+        return self.known.setdefault((query, n), self._top(query, n))
 
     def search(self, query: str, k: int = 3, exclude=frozenset()) -> list[dict]:
         return filtered_search(self.top_ids, self.docs, query, k, exclude, self.MAX_N)

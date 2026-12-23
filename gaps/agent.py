@@ -9,7 +9,7 @@ from collections import Counter
 
 from . import prompts
 from .errors import ContextOverflow
-from .text import is_unknown, key, same_answer_by_rule, surface_forms
+from .text import is_unknown, key, loose, same_answer_by_rule, strip_paren, surface_forms
 
 ACTION = re.compile(r"<action>(.*?)</action>", re.S)
 ANSWER = re.compile(r"<answer>(.*?)</answer>", re.S)
@@ -94,8 +94,27 @@ def first_arg(args: dict, *keys):
     return next((v for v in args.values() if isinstance(v, str) and v), "")
 
 
+def facts_of(q: dict) -> list[tuple]:
+    """For the two facts of a question: (its passage in the benchmark's own corpus, names of the subject, forms of the value)."""
+    x, d, y = q["x"], q["d"], q["y"]
+    d_names = [d["title"], d["label"], *([d["also"]] if "also" in d else [])]
+    forms = lambda names: {f for n in names for f in surface_forms(n) if len(f) >= 2}
+    subject = lambda names: {loose(m) for n in names for m in (n, strip_paren(key(n)))} - {""}
+    return [(q["passages"][0], subject([x["title"], x["label"]]), forms(d_names)),
+            (q["passages"][1], subject(d_names), forms([y["label"]]))]
+
+
+def states(fact: tuple, pid: int, text: str, own: bool) -> bool:
+    """Does this text state the fact? In the benchmark's own corpus: it is the passage given for the fact, and the value is
+    visible in it. In another corpus: it names the subject and the value."""
+    gold, subject, value = fact
+    if not any(f in key(text) for f in value):
+        return False
+    return pid == gold if own else any(f" {s} " in f" {loose(text)} " for s in subject)
+
+
 class Episode:
-    def __init__(self, llm, search, view, cond: str, q: dict, topk: int = 3, budget: int = 15):
+    def __init__(self, llm, search, view, cond: str, q: dict, topk: int = 3, budget: int = 15, own: bool = True):
         self.llm, self.search, self.view, self.cond, self.q = llm, search, view, cond, q
         self.topk, self.budget = topk, budget
         self.tools = prompts.tools(cond)
@@ -105,13 +124,12 @@ class Episode:
         self.repeats = 0
         self.lookups: list[dict] = []
         self.steps: list[str] = []           # the tools in the order they were called
-        forms = [surface_forms(q["d"]["label"]) | surface_forms(q["d"]["title"]), surface_forms(q["y"]["label"])]
-        self.gold = [(p, [f for f in fs if len(f) >= 2]) for p, fs in zip(q["passages"], forms)]
-        self.saw = [None, None]              # step at which the passage of each fact was shown with its value visible
+        self.facts, self.own = facts_of(q), own
+        self.saw = [None, None]              # step at which a passage that states the fact was shown
 
     def note(self, pid: int, text: str):
-        for i, (gold, forms) in enumerate(self.gold):
-            if pid == gold and self.saw[i] is None and any(f in key(text) for f in forms):
+        for i, fact in enumerate(self.facts):
+            if self.saw[i] is None and states(fact, pid, text, self.own):
                 self.saw[i] = len(self.steps)
 
     def call(self, name: str, args: dict) -> str:

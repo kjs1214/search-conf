@@ -13,8 +13,10 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, ".."))
 from gaps import prompts  # noqa: E402
-from gaps.agent import Episode, parse_action, parse_turn  # noqa: E402
+from gaps.agent import Episode, facts_of, parse_action, parse_turn, states  # noqa: E402
+from gaps.io import sample  # noqa: E402
 from gaps.kg import KG, View  # noqa: E402
+from gaps.text import em_f1  # noqa: E402
 
 NAMES = [("Q1", ["partner, the (1917)", "The Partner (1917 film)"], 1), ("Q2", ["The Partner (1978 film)"], 0),
          ("Q3", ["bob roe", "Bob Roe"], 1), ("Q4", ["Rome"], 0), ("Q5", ["huamn", "Human"], 1),
@@ -85,7 +87,8 @@ def main():
         x, b, y = (kg.row(q) for q in ("Q2", "Q3", "Q4"))
         assert kg.has(b, "place of birth", y) and not kg.has(x, "director", b) and kg.has(kg.row("Q6"), "father", b)
         q = {"qid": "q", "cat": "NA", "question": "Where was the director of The Partner (1978 Film) born?", "answer": "Rome",
-             "golds": ["Rome", "Roma"], "passages": [0, 1], "d": {"label": "Bob Roe", "title": "Bob Roe"}, "y": {"label": "Rome"},
+             "golds": ["Rome", "Roma"], "passages": [0, 1], "x": {"label": "The Partner", "title": "The Partner (1978 film)"},
+             "d": {"label": "Bob Roe", "title": "Bob Roe", "also": "Robert Roe"}, "y": {"label": "Rome"},
              "added": [{"id": "Q2", "row": x, "title": kg.title(x), "names": ["The Partner (1978 film)"], "relation": "director",
                         "object": "Bob Roe"}]}
         full = View(kg, q["added"])
@@ -118,6 +121,19 @@ def main():
         assert r["finish"] == "budget" and r["rule"] and r["calls"] == {"search": 3}
         r = Episode(Script("a", "b", "c"), Docs(), v, "2", q).run()
         assert r["finish"] == "format" and r["prediction"] == "unknown"
+
+        f1, f2 = facts_of(q)
+        assert states(f1, 0, "The Partner. By Robert Roe.", True) and not states(f1, 5, "The Partner. By Robert Roe.", True)
+        assert states(f1, 5, "The Partner. By Bob Roe.", False) and not states(f1, 5, "The Partners. By Bob Roe.", False)
+        assert states(f2, 9, "Robert Roe. Born in Rome.", False) and not states(f2, 1, "Bob Roe. Born in Bari.", True)
+        r = Episode(Script(act("search", query="a"), "<answer>Rome</answer>"), Docs(), v, "s0", dict(q, passages=[7, 8]), own=False).run()
+        assert r["saw"] == [0, 0], "in another corpus a fact is recognized by its names, not by a passage id"
+
+        some = [{"qid": str(i), "split": "dev", "cat": "NP"} for i in range(50)]
+        few, more = ([x["qid"] for x in sample(qs, "dev", 20, 1)] for qs in (some[:40], some))
+        kept = [x for x in few if x in more]
+        assert kept == few[:len(kept)] and [x for x in more if int(x) < 40] == kept, "new questions join, the order stays"
+        assert em_f1("The Beatles.", "beatles") == (1, 1) and em_f1("Rome, Italy", "Rome")[0] == 0 and em_f1("unknown", "Rome") == (0, 0)
     print("[check] KB tool and conditions ok")
 
 

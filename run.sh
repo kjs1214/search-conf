@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # bash run.sh                 everything; run it again to continue what is missing
 # REPORT_ONLY=1 bash run.sh   the tables again
+# CORPORA=own bash run.sh     only the benchmark's own paragraphs; wiki18: only Wikipedia (80 GB of files)
 # N=4 MODELS=Qwen/Qwen3-14B JUDGE=Qwen/Qwen3-14B RUNS_DIR=$PWD/runs_try bash run.sh     a small try
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -9,11 +10,14 @@ source scripts/lib.sh
 mkdir -p "$DATA_DIR" "$RUNS_DIR" "$LOG_DIR"
 exec > >(tee -a "$LOG_DIR/run_$(date +%m%d_%H%M).log") 2>&1
 tag_of () { basename "$1" | tr '[:upper:]' '[:lower:]'; }
-DIRS=(); for m in $MODELS; do DIRS+=("$RUNS_DIR/$(tag_of "$m")"); done
-report () { "$PY" scripts/report.py "${DIRS[@]}" --data "$DATA_DIR" --out "$RUNS_DIR/report.md"; }
+dir_of () { if [ "$2" = own ]; then echo "$RUNS_DIR/$(tag_of "$1")"; else echo "$RUNS_DIR/$2/$(tag_of "$1")"; fi; }   # model, corpus
+port_of () { if [ "$1" = own ]; then echo "$RETRIEVER_PORT"; else echo $(( RETRIEVER_PORT + 1 )); fi; }
+dirs () { local c m; DIRS=(); for c in "$@"; do for m in $MODELS; do DIRS+=("$(dir_of "$m" "$c")"); done; done; }
+report () { dirs $CORPORA; "$PY" scripts/report.py "${DIRS[@]}" --data "$DATA_DIR" --out "$RUNS_DIR/report.md"; }
 if [ -n "${REPORT_ONLY:-}" ]; then report; exit; fi
-RETRIEVER_PID=""
-trap 'kill_llm; [ -n "$RETRIEVER_PID" ] && kill "$RETRIEVER_PID" 2>/dev/null' EXIT
+SEARCH_PIDS=()
+# KEEP_SEARCH=1 leaves the search servers up for the next run.sh of the same job (the wiki-18 index takes minutes to load)
+trap 'kill_llm; [ -z "${KEEP_SEARCH:-}" ] && [ ${#SEARCH_PIDS[@]} -gt 0 ] && kill "${SEARCH_PIDS[@]}" 2>/dev/null' EXIT
 T0=$SECONDS; FAIL=0
 step () { echo; echo "######## $1  ($(date '+%m-%d %H:%M'), $(( (SECONDS - T0) / 60 )) min)"; }
 stop () { echo "[run] STOP: $1"; exit 1; }
@@ -30,28 +34,37 @@ step "data"
     --test "$DATA_DIR/raw/test.json" --ids resources/dev_ids.json.gz --kg "$DATA_DIR/kg" --out "$DATA_DIR" || stop "questions"
 
 ENC=e5; [ -n "${MOCK_LLM:-}" ] && ENC=hash
-INDEX=$DATA_DIR/$ENC.index
-if [ ! -s "$INDEX" ]; then          # needs the GPU for itself: before any model server
-  if [ "$ENC" = hash ]; then "$PY" scripts/make_hash_index.py --corpus "$DATA_DIR/corpus.jsonl" --out "$INDEX" || stop "index"
-  else "$PY" scripts/build_e5_index.py --corpus "$DATA_DIR/corpus.jsonl" --out "$INDEX" || stop "index"; fi
-fi
-printf '{"backend": "e5", "encoder": "%s", "corpus": "%s", "index": "%s"}\n' "$ENC" "$DATA_DIR/corpus.jsonl" "$INDEX" \
-  > "$DATA_DIR/corpus.json"
-
-RETRIEVER_URL="http://localhost:$RETRIEVER_PORT"
-start_retriever () {
-  curl -sf "$RETRIEVER_URL/health" >/dev/null 2>&1 && return 0
-  "$PY" scripts/retriever_server.py --data-dir "$DATA_DIR" --port "$RETRIEVER_PORT" > "$LOG_DIR/retriever.log" 2>&1 &
-  RETRIEVER_PID=$!
-  until curl -sf "$RETRIEVER_URL/health" >/dev/null 2>&1; do
-    kill -0 "$RETRIEVER_PID" 2>/dev/null || { tail -n 20 "$LOG_DIR/retriever.log"; return 1; }
-    sleep 3
-  done
-  echo "[run] search is up"
+prepare () {     # the passages of a corpus and their index
+  local passages=$DATA_DIR/corpus.jsonl index=$DATA_DIR/$ENC.index
+  if [ "$1" = wiki18 ]; then
+    passages=$WIKI18_DIR/wiki-18.jsonl index=$WIKI18_DIR/e5_Flat.index
+    "$PY" scripts/get_wiki18.py --dir "$WIKI18_DIR" || return 1
+  elif [ ! -s "$index" ]; then          # needs the GPU for itself: before any model server
+    if [ "$ENC" = hash ]; then "$PY" scripts/make_hash_index.py --corpus "$passages" --out "$index" || return 1
+    else "$PY" scripts/build_e5_index.py --corpus "$passages" --out "$index" || return 1; fi
+  fi
+  printf '{"encoder": "%s", "corpus": "%s", "index": "%s"}\n' "$ENC" "$passages" "$index" > "$DATA_DIR/corpus.$1.json"
 }
-start_retriever || stop "the search server did not start"
-"$PY" scripts/check_search.py --data "$DATA_DIR" --retriever "$RETRIEVER_URL" --topk "$TOPK" --split "$SPLIT" \
-    --out "$DATA_DIR/search_$ENC.json" || stop "the search does not answer"
+start_search () {
+  local port waited=0; port=$(port_of "$1")
+  if ! curl -sf "http://localhost:$port/health" >/dev/null 2>&1; then
+    "$PY" scripts/retriever_server.py --config "$DATA_DIR/corpus.$1.json" --port "$port" > "$LOG_DIR/retriever_$1.log" 2>&1 &
+    SEARCH_PIDS+=($!)
+    until curl -sf "http://localhost:$port/health" >/dev/null 2>&1; do
+      kill -0 "${SEARCH_PIDS[-1]}" 2>/dev/null || { tail -n 20 "$LOG_DIR/retriever_$1.log"; return 1; }
+      sleep 3; waited=$(( waited + 3 ))
+      if [ $(( waited % 120 )) -eq 0 ]; then echo "[run] still loading the index of $1 ... ${waited}s"; fi
+    done
+  fi
+  echo "[run] search in $1 is up (${waited}s)"
+}
+for c in $CORPORA; do
+  prepare "$c" || stop "the passages of $c"
+  start_search "$c" || stop "the search server of $c did not start"
+  n=0; [ "$c" = wiki18 ] && n=128       # one search takes seconds there
+  "$PY" scripts/check_search.py --data "$DATA_DIR" --corpus "$c" --retriever "http://localhost:$(port_of "$c")" --topk "$TOPK" \
+      --split "$SPLIT" --n "$n" --out "$DATA_DIR/search_${c}_$ENC.json" || stop "the search in $c"
+done
 
 CUR=""
 serve () {
@@ -63,26 +76,28 @@ serve () {
   [ -s "$old" ] && [ ! -s "$new" ] && cp "$old" "$new"
   start_llm && CUR=$1
 }
-run_model () {
-  "$PY" scripts/run_model.py --data "$DATA_DIR" --retriever "$RETRIEVER_URL" --model "$1" --out "$RUNS_DIR/$(tag_of "$1")" \
-    --base-url "http://localhost:$PORT/v1" --conds "$CONDS" --n "$N" --split "$SPLIT" --seed "$SEED" --topk "$TOPK" \
-    --budget "$BUDGET" --workers "$WORKERS" "${@:2}"
+run_model () {   # model, corpus
+  "$PY" scripts/run_model.py --data "$DATA_DIR" --corpus "$2" --retriever "http://localhost:$(port_of "$2")" --model "$1" \
+    --out "$(dir_of "$1" "$2")" --base-url "http://localhost:$PORT/v1" --conds "$CONDS" --n "$N" --split "$SPLIT" \
+    --seed "$SEED" --topk "$TOPK" --budget "$BUDGET" --workers "$WORKERS" "${@:3}"
 }
-for m in $MODELS; do
-  step "$(tag_of "$m")"
-  if run_model "$m" --is-complete; then echo "[run] complete"; continue; fi
-  if ! serve "$m"; then echo "[run] $(tag_of "$m"): FAILED (server)"; FAIL=1; stop_llm; CUR=""; continue; fi
-  run_model "$m" || { echo "[run] $(tag_of "$m"): FAILED"; FAIL=1; }
-done
-
-step "judge: $JUDGE"
 judge () { "$PY" scripts/judge.py "${DIRS[@]}" --data "$DATA_DIR" --model "$JUDGE" --base-url "http://localhost:$PORT/v1" --workers "$WORKERS" "$@"; }
-if judge --is-complete; then echo "[run] complete"
-elif serve "$JUDGE"; then judge || FAIL=1
-else echo "[run] judge: FAILED (server)"; FAIL=1; fi
-stop_llm; CUR=""
 
-step "REPORT"
-report || FAIL=1
+for c in $CORPORA; do          # one experiment after the other, with a report after each
+  for m in $MODELS; do
+    step "$c: $(tag_of "$m")"
+    if run_model "$m" "$c" --is-complete; then echo "[run] complete"; continue; fi
+    if ! serve "$m"; then echo "[run] $(tag_of "$m"): FAILED (server)"; FAIL=1; stop_llm; CUR=""; continue; fi
+    run_model "$m" "$c" || { echo "[run] $(tag_of "$m"), $c: FAILED"; FAIL=1; }
+  done
+  step "$c: judge $JUDGE"
+  dirs "$c"
+  if judge --is-complete; then echo "[run] complete"
+  elif serve "$JUDGE"; then judge || FAIL=1
+  else echo "[run] judge: FAILED (server)"; FAIL=1; fi
+  step "REPORT after $c"
+  report || FAIL=1
+done
+stop_llm
 echo "[run] $(( (SECONDS - T0) / 60 )) min, failed: $FAIL   report: $RUNS_DIR/report.md"
 exit $FAIL

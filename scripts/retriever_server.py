@@ -1,6 +1,6 @@
 """Serve the dense index over HTTP so that it is loaded once for the whole job.
 
-python scripts/retriever_server.py --data-dir data_wiki18 --port 8100
+python scripts/retriever_server.py --config data/corpus.wiki18.json --port 8101
   GET  /health            -> {"ntotal": ..., "stats": "..."}
   POST /search {"query": "...", "n": 20}   -> {"ids": [passage ids, best first]}
 Requests arriving together are answered from one batched scan of the index.
@@ -16,11 +16,11 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--data-dir", required=True)
+    ap.add_argument("--config", required=True, help='{"corpus": passages, "index": FAISS index, "encoder": e5 or hash}')
     ap.add_argument("--port", type=int, default=8100)
     ap.add_argument("--threads", type=int, default=int(os.environ.get("RETRIEVER_THREADS", 0)))
     a = ap.parse_args()
-    with open(os.path.join(a.data_dir, "corpus.json"), encoding="utf-8") as f:
+    with open(a.config, encoding="utf-8") as f:
         cfg = json.load(f)
     import faiss
     from gaps.corpus import JsonlCorpus

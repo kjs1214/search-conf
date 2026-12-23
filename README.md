@@ -6,34 +6,38 @@ own: nothing is deleted from it and no question is left out.
 | part | what it is |
 |---|---|
 | KB | Wikidata5M (transductive release, July 2019): 4.8M entities, 20.6M facts, 825 relations. Entities are ids; each is shown by the title of its Wikipedia page |
-| text | every paragraph of 2WikiMultiHopQA (398,354), searched with E5 |
-| questions | all 6,433 dev questions that ask for a chain of two facts, X → D → answer |
+| text, `own` | every paragraph of 2WikiMultiHopQA (398,354). It states nearly every fact the KB lacks |
+| text, `wiki18` | all of Wikipedia, December 2018, in 21,015,324 passages (DPR), the corpus of Search-R1 |
+| search | E5 (`intfloat/e5-base-v2`), exact inner product, first 3 passages |
+| questions | all 6,785 dev questions that ask for a chain of two facts, X → D → answer (the types `compositional` and `inference`) |
 
-What the KB has for the 6,433 questions, read off the Wikidata ids:
+What the KB has for the 6,785 questions, read off the Wikidata ids:
 
 | both facts | first missing | second missing | both missing |
 |---|---|---|---|
-| 3,814 (NP) | 847 (NA) | 1,298 (NB) | 474 (NN) |
+| 4,023 (NP) | 879 (NA) | 1,382 (NB) | 501 (NN) |
 
 40% of the questions are for development, 60% are kept for final numbers (`split`, decided by a hash of the id).
 
 ## Run
 
-    bash run.sh                  # data, KB, index, four models, report; run it again to continue
+    bash run.sh                  # data, KB, indexes, four models with each text, report; run it again to continue
     REPORT_ONLY=1 bash run.sh    # the tables again
+    CORPORA=own bash run.sh      # only the benchmark's own paragraphs
     N=4 MODELS=Qwen/Qwen3-14B JUDGE=Qwen/Qwen3-14B RUNS_DIR=$PWD/runs_try bash run.sh     # a small try
 
-Needs one GPU with 80 GB and 10 GB of disk besides the models. A Python environment in `$WORK/venv` with vLLM is used
-when present. Inputs are downloaded at fixed revisions and checked (`scripts/get_data.py`).
+Needs one GPU with 80 GB and 10 GB of disk besides the models; `wiki18` needs 80 GB more of disk and 65 GB of memory
+(`$WIKI18_DIR`, downloaded when it is not there). A Python environment in `$WORK/venv` with vLLM is used when present.
+Inputs are downloaded at fixed revisions and checked (`scripts/get_data.py`).
 
 | step | file | output |
 |---|---|---|
 | the KB tool and the conditions are checked on a toy KB | `scripts/check.py` | |
 | KB | `scripts/build_kg.py`, `gaps/kg.py` | `data/kg/` |
 | paragraphs and questions | `scripts/build_data.py` | `data/corpus.jsonl`, `data/questions.jsonl` |
-| search index, how easy the search is | `scripts/build_e5_index.py`, `scripts/check_search.py` | `data/e5.index`, `data/search_e5.json` |
-| episodes | `scripts/run_model.py`, `gaps/agent.py`, `gaps/prompts.py` | `runs/<model>/episodes.jsonl` |
-| answers read by one judge model | `scripts/judge.py` | `runs/<model>/judge.jsonl` |
+| search indexes, how easy the search is | `scripts/build_e5_index.py`, `scripts/get_wiki18.py`, `scripts/check_search.py` | `data/e5.index`, `data/search_*.json` |
+| episodes | `scripts/run_model.py`, `gaps/agent.py`, `gaps/prompts.py` | `runs/<model>/`, `runs/wiki18/<model>/` |
+| answers read by one judge model | `scripts/judge.py` | `judge.jsonl` in the same place |
 | tables | `scripts/report.py` | `runs/report.md` |
 
 Conditions: `s0` text only; `2` KB and text; `2r` = `2` and the instruction to go back to the KB after a passage;
@@ -47,6 +51,7 @@ CPU check without a model: `MOCK_LLM=1` (a scripted agent and a hashing index; i
 - 2WikiMultiHopQA: Ho et al., COLING 2020 (Apache-2.0); copy `voidful/2WikiMultihopQA`. `resources/dev_ids.json.gz`:
   Wikidata ids of the questions and accepted other names of the answers, from the authors' release with ids
   (`scripts/make_ids.py`).
+- Wikipedia 2018 and its E5 index: `PeterJinGo/wiki-18-corpus`, `PeterJinGo/wiki-18-e5-index` (Search-R1).
 - `resources/titles.xz`: which of an entity's listed names is the title of its page, from the Wikipedia of August 2019
   in KILT (`scripts/make_titles.py`). The release lists names in no order ("united stated" comes first for the United
   States).

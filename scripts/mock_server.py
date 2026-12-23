@@ -45,7 +45,8 @@ def agent(system, turns, q):
     d_names = [loose(n) for n in (q["d"]["title"], q["d"]["label"])]
     kb1 = [l.split(" | ")[2] for l in seen.split("\n") if l.count(" | ") == 2 and l.split(" | ")[1] == r1]
     d = next((v for v in kb1 if any(n and (n in loose(v) or loose(v) in n) for n in d_names)), None)
-    d = d or (q["d"]["title"] if f"[P{q['passages'][0]}]" in seen else None)
+    shown = lambda title: f"] {title}. " in seen                               # that passage is among the results
+    d = d or (q["d"]["title"] if shown(q["x"]["title"]) else None)
     if d is None:
         if kb and not any('"kb_lookup"' in s for s in said):
             return act("kb_lookup", close=chance(q["qid"], "close") > 0.1, entity=q["x"]["title"])
@@ -53,7 +54,7 @@ def agent(system, turns, q):
         asks = [f"{q['x']['title']} {r1}", q["x"]["title"], q["question"], q["x"]["label"]]
         return act("search", query=asks[n]) if n < len(asks) else "<answer>unknown</answer>"
     known = any(l.count(" | ") == 2 and l.split(" | ")[1] == r2 and loose(l.split(" | ")[0]) in d_names + [loose(d)]
-                for l in seen.split("\n")) or f"[P{q['passages'][1]}]" in seen
+                for l in seen.split("\n")) or shown(q["d"]["title"])
     if not known:
         if kb and (back or kb1) and not any(json.dumps(d, ensure_ascii=False) in s and "kb_lookup" in s for s in said):
             return act("kb_lookup", entity=d)

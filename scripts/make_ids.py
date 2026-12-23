@@ -12,7 +12,9 @@ import zipfile
 
 
 def is_chain(d):
-    ev = d["evidences"]
+    """Two facts, and the first leads to the second: read off the ids. The two facts may write the entity between them
+    differently ("Philip V" / "Philip V of Spain")."""
+    ev = d["evidences_id"]
     return (d["type"] in ("compositional", "inference") and len(ev) == 2 and ev[0][2] == ev[1][0]
             and len({t for t, _ in d["supporting_facts"]}) == 2)
 
@@ -25,11 +27,12 @@ def main():
     z = zipfile.ZipFile(a.zip)
     with z.open("dev.json") as f:
         dev = json.load(f)
-    ids = {}
+    ids, kind = {}, ("compositional", "inference")
+    assert all(is_chain(d) for d in dev if d["type"] in kind), "every question of these two types is a chain"
     for d in dev:
         if is_chain(d):
             (x, r1, b), (b2, r2, y) = d["evidences_id"]
-            assert b == b2 and [r1, r2] == [e[1] for e in d["evidences"]] and d["entity_ids"] == f"{x}_{b}"
+            assert [r1, r2] == [e[1] for e in d["evidences"]] and d["entity_ids"] == f"{x}_{b}"
             y = y if y.startswith("Q") else None
             assert y == d["answer_id"] or (y is None and not d["answer_id"])
             ids[d["_id"]] = [x, b, y]

@@ -66,36 +66,13 @@ def normalize_answer(s: str | None) -> str:
     return " ".join(s.split())
 
 
-def exact_match(pred: str, gold: str) -> float:
-    return float(normalize_answer(pred) == normalize_answer(gold))
-
-
-def f1_score(pred: str, gold: str) -> float:
-    p, g = normalize_answer(pred), normalize_answer(gold)
-    if parse_date(pred) or parse_date(gold):
-        return float(p == g)
-    pt, gt = p.split(), g.split()
-    if not pt or not gt:
-        return float(pt == gt)
-    common = Counter(pt) & Counter(gt)
-    same = sum(common.values())
-    if same == 0:
-        return 0.0
-    prec, rec = same / len(pt), same / len(gt)
-    return 2 * prec * rec / (prec + rec)
-
-
-def contains_match(pred: str, gold: str) -> float:
-    """Lenient: gold (any surface form) appears inside the prediction."""
-    if exact_match(pred, gold):
-        return 1.0
-    p = f" {norm(pred)} "
-    for form in surface_forms(gold):
-        if len(form) >= 2 and f" {form} " in p.replace(",", " , ").replace(".", " . "):
-            return 1.0
-        if len(form) >= 4 and form in p:
-            return 1.0
-    return 0.0
+def em_f1(pred: str | None, gold: str) -> tuple[float, float]:
+    """Exact match and token F1 as multi-hop QA papers report them (SQuAD normalization: lower case, no punctuation, no
+    articles), against the reference answer alone: no other names, no dates in another form."""
+    p, g = ([w for w in re.sub(r"\b(a|an|the)\b", " ", "".join(c for c in (s or "").lower() if c not in _PUNCT)).split()]
+            for s in (pred, gold))
+    same = sum((Counter(p) & Counter(g)).values())
+    return float(p == g), 2 * same / (len(p) + len(g)) if same else 0.0
 
 
 def is_unknown(pred: str | None) -> bool:

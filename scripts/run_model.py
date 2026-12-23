@@ -2,8 +2,9 @@
 
 python scripts/run_model.py --data data --retriever http://localhost:8100 --model Qwen/Qwen3-14B --out runs/qwen3-14b
 Questions: of the --split half, per category the first --n in an order given by --seed. Nothing is filtered.
-episodes.jsonl: one record per question and condition, with the whole conversation. closed.jsonl: the model's answer
-without any tool. run.json: the settings; records made with other settings are not mixed.
+--corpus: which passages are searched, "own" (the benchmark's paragraphs) or "wiki18" (all of Wikipedia, 2018); everything
+else is the same. episodes.jsonl: one record per question and condition, with the whole conversation. closed.jsonl: the
+model's answer without any tool (once, with "own"). run.json: the settings; records made with other settings are not mixed.
 """
 import argparse
 import hashlib
@@ -29,6 +30,7 @@ def main():
     ap = argparse.ArgumentParser()
     for k in ("--data", "--retriever", "--model", "--out"):
         ap.add_argument(k, required=True)
+    ap.add_argument("--corpus", default="own", choices=["own", "wiki18"])
     ap.add_argument("--base-url", default="http://localhost:8000/v1")
     ap.add_argument("--conds", default="s0,2,2r,2f")
     ap.add_argument("--n", type=int, default=150, help="questions per category")
@@ -42,25 +44,29 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     sha = hashlib.sha256(open(os.path.join(a.data, "questions.jsonl"), "rb").read()).hexdigest()[:16]
     cfg = {"model": a.model, "prompts": prompts.VERSION, "split": a.split, "seed": a.seed, "n": a.n, "topk": a.topk,
-           "budget": a.budget, "questions": sha}
+           "budget": a.budget, "questions": sha, "corpus": a.corpus}
     meta = os.path.join(a.out, "run.json")
-    if os.path.exists(meta):
-        old = json.load(open(meta))
-        if old != cfg:
+    old = {"corpus": "own", **json.load(open(meta))} if os.path.exists(meta) else None
+    if old and old != cfg:
+        contained = json.load(open(os.path.join(a.data, "data.json")))["extends"]
+        if {**old, "questions": sha} != cfg or old["questions"] not in contained:
             sys.exit(f"[run] {a.out} was made with other settings; use another RUNS_DIR\n  there {old}\n  here  {cfg}")
-    else:
-        json.dump(cfg, open(meta, "w"))
+        print(f"[run] {a.out}: made with a smaller question file that the present one contains unchanged; its records stay")
+    if old != cfg:
+        json.dump(cfg, open(meta + ".part", "w"))
+        os.replace(meta + ".part", meta)
     qs = sample(read_jsonl(os.path.join(a.data, "questions.jsonl")), a.split, a.n, a.seed)
     eps, closed = os.path.join(a.out, "episodes.jsonl"), os.path.join(a.out, "closed.jsonl")
     done = {(r["qid"], r["cond"]) for r in read_jsonl(eps)}
     done_closed = {r["qid"] for r in read_jsonl(closed)}
     jobs = {c: [q for q in qs if (q["qid"], c) not in done and (q["added"] or not prompts.CONDITIONS[c]["filled"])]
             for c in a.conds.split(",")}
-    todo_closed = [q for q in qs if q["qid"] not in done_closed]
+    todo_closed = [q for q in qs if q["qid"] not in done_closed] if a.corpus == "own" else []
     if a.is_complete:
         raise SystemExit(3 if todo_closed or any(jobs.values()) else 0)
     kg = KG(os.path.join(a.data, "kg"))
-    search = RemoteDenseSearch(JsonlCorpus(os.path.join(a.data, "corpus.jsonl")), a.retriever)
+    corpus = json.load(open(os.path.join(a.data, f"corpus.{a.corpus}.json")))["corpus"]
+    search = RemoteDenseSearch(JsonlCorpus(corpus), a.retriever)
     llm = LLM(a.model, a.base_url)
     lock, t0 = threading.Lock(), time.time()
     failed = 0
@@ -98,8 +104,8 @@ def main():
     for cond, todo in jobs.items():
         filled = prompts.CONDITIONS[cond]["filled"]
         batch(cond, todo, lambda q: Episode(llm, search, View(kg, q["added"] if filled else ()), cond, q, a.topk,
-                                            a.budget).run(), eps)
-    print(f"[run] {a.model}: done in {time.time() - t0:.0f}s, {failed} failed")
+                                            a.budget, a.corpus == "own").run(), eps)
+    print(f"[run] {a.model}, {a.corpus}: done in {time.time() - t0:.0f}s, {failed} failed")
     raise SystemExit(1 if failed else 0)
 
 
