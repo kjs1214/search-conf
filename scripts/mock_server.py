@@ -1,6 +1,6 @@
 """Stand-in for the model server: a scripted agent that knows the gold chain (pipeline check on a CPU; its numbers mean
 nothing). It is wrong on purpose at fixed rates, so that a run shows whether the report finds the planted differences:
-passages only 30%, KB on gap questions 50%, 2r on gap questions 30%, 2b on gap questions 20%, everything else 10%.
+passages only 30%, KB on gap questions 50%, 2r on gap questions 30%, 2b on gap questions 20%, everything else 10% (2bf 5%).
 On 15% of the gap questions it answers from the KB without looking at a passage."""
 import argparse
 import json
@@ -42,13 +42,14 @@ def agent(system, turns, q):
     if not said and chance(q["qid"], "tool") < 0.03:
         return act("browse", url="x")                                         # a tool that is not there
     r1, r2 = q["relations"]
+    k1, k2 = (k or r for k, r in zip(q.get("kb", (None, None)), (r1, r2)))      # how the KB names a fact it has
 
     def find(name, asks):
         n = sum(json.dumps(name, ensure_ascii=False)[1:-1] in s and '"find"' in s for s in said)
         return act("find", entity=name, fact=asks[n]) if n < len(asks) else "<answer>unknown</answer>"
     seen = "\n".join(obs)
     d_names = [loose(n) for n in (q["d"]["title"], q["d"]["label"])]
-    kb1 = [l.split(" | ")[2] for l in seen.split("\n") if l.count(" | ") == 2 and l.split(" | ")[1] == r1]
+    kb1 = [l.split(" | ")[2] for l in seen.split("\n") if l.count(" | ") == 2 and l.split(" | ")[1] in (r1, k1)]
     d = next((v for v in kb1 if any(n and (n in loose(v) or loose(v) in n) for n in d_names)), None)
     shown = lambda title: f"] {title}. " in seen                               # that passage is among the results
     d = d or (q["d"]["title"] if shown(q["x"]["title"]) else None)
@@ -62,7 +63,7 @@ def agent(system, turns, q):
         n = sum('"search"' in s for s in said)
         asks = [f"{q['x']['title']} {r1}", q["x"]["title"], q["question"], q["x"]["label"]]
         return act("search", query=asks[n]) if n < len(asks) else "<answer>unknown</answer>"
-    known = any(l.count(" | ") == 2 and l.split(" | ")[1] == r2 and loose(l.split(" | ")[0]) in d_names + [loose(d)]
+    known = any(l.count(" | ") == 2 and l.split(" | ")[1] in (r2, k2) and loose(l.split(" | ")[0]) in d_names + [loose(d)]
                 for l in seen.split("\n")) or shown(q["d"]["title"])
     if not known and both:
         return find(d, [r2, "", q["y"]["label"]])
@@ -73,7 +74,9 @@ def agent(system, turns, q):
         asks = [f"{d} {r2}", d, f"{d} {r2} {q['y']['label']}"]
         return act("search", query=asks[n]) if n < len(asks) else "<answer>unknown</answer>"
     whole = kb and not any('"search"' in s for s in said)                     # the KB had everything (NP or 2f)
-    wrong = 0.1 if both and q["cat"] == "NP" else 0.2 if both else 0.3 if not kb else 0.1 if whole else 0.3 if back else 0.5
+    filled = both and q["added"] and all(f" | {f['relation']} | {f['object']}" in seen for f in q["added"])       # 2bf
+    wrong = 0.05 if filled else 0.1 if both and q["cat"] == "NP" else 0.2 if both else 0.3 if not kb else 0.1 if whole else \
+        0.3 if back else 0.5
     if chance(q["qid"], "wrong") < wrong:
         return "<answer>unknown</answer>" if chance(q["qid"], "kind") < 0.3 else "<answer>Somewhere Else</answer>"
     other = [g for g in q["golds"] if g != q["answer"]]

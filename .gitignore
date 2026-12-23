@@ -1,6 +1,7 @@
 data/
+data_*/
 runs/
-runs_try/
+runs_*/
 logs/
 __pycache__/
 *.pyc

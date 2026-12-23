@@ -19,10 +19,13 @@ from gaps.io import CATS, GAPS, read_jsonl, sample  # noqa: E402
 from gaps.text import em_f1  # noqa: E402
 
 TEXT = {"own": "the benchmark's own paragraphs", "wiki18": "all of Wikipedia (2018)"}
-CONDS = ["s0", "2", "2r", "2b", "2f"]
+CONDS = ["s0", "2", "2r", "2b", "2f", "2bf"]
 DIFFS = [("2", "s0", "all"), ("2", "s0", "NP"), ("2", "s0", "gaps"), ("2f", "2", "gaps"), ("2r", "2", "gaps"),
          ("2f", "2r", "gaps"), ("2r", "s0", "gaps"), ("2f", "s0", "gaps"), ("2r", "2", "NP"),
-         ("2f", "2b", "gaps"), ("2b", "2r", "gaps"), ("2b", "s0", "gaps"), ("2b", "2", "NP")]
+         ("2f", "2b", "gaps"), ("2b", "2r", "gaps"), ("2b", "s0", "gaps"), ("2b", "2", "NP"), ("2bf", "2b", "gaps"),
+         ("2bf", "2f", "gaps")]
+BENCH = {"hotpot": "HotpotQA questions whose two facts people wrote down (R4C)"}
+WHY = ["date", "empty", "other relation", "no subject", "no object", "other value"]
 B = 4000
 
 
@@ -48,6 +51,26 @@ class Run:
         if how in ("em", "f1"):
             return em_f1(r["prediction"], self.gold[qid])[how == "f1"]
         return float(r["rule"] or (how == "ok" and self.yes.get((qid, cond), False)))
+
+
+def only_run(runs):
+    """Conditions that joined later are left out of the tables where they have not been run."""
+    if not any(c == "2bf" for r in runs for _, c in r.ep):
+        CONDS[:] = [c for c in CONDS if c != "2bf"]
+        DIFFS[:] = [d for d in DIFFS if "2bf" not in d]
+
+
+def title(data):
+    """The benchmark's name and how easy its search is, for all but the first one."""
+    path, L = os.path.join(data, "data.json"), []
+    name = json.load(open(path)).get("benchmark") if os.path.exists(path) else None
+    if name:
+        L += [f"# Benchmark: {BENCH[name]}", ""]
+        for path in [p for p in (os.path.join(data, f"search_own_{e}.json") for e in ("e5", "hash")) if os.path.exists(p)][:1]:
+            s = json.load(open(path))
+            L += [f"Search for a fact by its name: its passage is among the first {s['top']} for {s['1st fact named -> 1st fact']}% "
+                  f"of the first facts and {s['2nd fact named -> 2nd fact']}% of the second.", ""]
+    return L
 
 
 def table(head, rows):
@@ -114,12 +137,14 @@ def one_corpus(corpus, runs, w):
     L = [f"# Passages: {TEXT[corpus]} ({corpus})", "",
          f"Prompts {prompts.VERSION}; {len(qs)} questions of the {runs[0].cfg['split']} half ({sizes}); weights {shares}.",
          "s0 passages only; 2 KB and passages; 2r = 2 + go back to the KB; 2b = every step shows the KB and the passages; "
-         "2f = 2 with the missing facts in the KB (gap questions only).", ""]
+         "2f = 2 with the missing facts in the KB" + ("; 2bf = 2b with them" if "2bf" in CONDS else "")
+         + " (gap questions only).", ""]
 
     L += ["## 1. Records", ""]
     rows = []
     for r in runs:
-        want = sum(len(qs) if not prompts.CONDITIONS[c]["filled"] else sum(bool(q["added"]) for q in qs) for c in CONDS)
+        want = sum(len(qs) if not prompts.CONDITIONS[c]["filled"] else sum(bool(q["added"]) for q in qs) for c in CONDS
+                   if c != "2bf" or any(k == c for _, k in r.ep))
         for c in CONDS:
             e = [v for (q, k), v in r.ep.items() if k == c]
             if e:
@@ -147,11 +172,15 @@ def one_corpus(corpus, runs, w):
     L += ["## 3. Differences (points)", ""]
     L += table(["", "questions", "mean of the models", *names],
                [[f"{x} - {y}", on, ci(S.diff(x, y, on)), *(ci(S.diff(x, y, on, [i])) for i in every)] for x, y, on in DIFFS])
-    L += ["The same, mean of the models: by rule only (no judge); and without the questions whose slot holds another value "
-          "in the KB.", ""]
-    V = Set(runs, [q for q in qs if "other value" not in q["state"]], w)
-    L += table(["", "questions", "rule only", "without other-value questions"],
-               [[f"{x} - {y}", on, ci(R.diff(x, y, on)), ci(V.diff(x, y, on))] for x, y, on in DIFFS])
+    if any("other value" in q["state"] for q in qs):
+        L += ["The same, mean of the models: by rule only (no judge); and without the questions whose slot holds another value "
+              "in the KB.", ""]
+        V = Set(runs, [q for q in qs if "other value" not in q["state"]], w)
+        L += table(["", "questions", "rule only", "without other-value questions"],
+                   [[f"{x} - {y}", on, ci(R.diff(x, y, on)), ci(V.diff(x, y, on))] for x, y, on in DIFFS])
+    else:
+        L += ["The same, mean of the models: by rule only (no judge).", ""]
+        L += table(["", "questions", "rule only"], [[f"{x} - {y}", on, ci(R.diff(x, y, on))] for x, y, on in DIFFS])
 
     L += ["## 4. Gap questions by why the fact is missing (mean of the models, not weighted)", "",
           "A question with two missing facts counts in the row of each.", ""]
@@ -161,10 +190,11 @@ def one_corpus(corpus, runs, w):
         v = np.array([[r.score(q["qid"], cond) for r in runs] for q in questions])
         return None if not len(v) or np.isnan(v).all() else 100 * np.nanmean(v)
     rows = []
-    for s in ("date", "empty", "other relation", "no subject", "no object", "other value"):
+    there = {s for q in gap for s in q["state"]} - {"in"}
+    for s in [s for s in WHY if s in there] + sorted(there - set(WHY)):
         z = [q for q in gap if s in q["state"]]
         rows.append([s, str(len(z)), *(fmt(plain(z, c)) for c in CONDS)])
-    for t in ("compositional", "inference"):
+    for t in sorted({q["type"] for q in gap}):
         z = [q for q in gap if q["type"] == t]
         rows.append([f"type: {t}", str(len(z)), *(fmt(plain(z, c)) for c in CONDS)])
     L += table(["missing because", "questions", *CONDS], rows)
@@ -212,10 +242,11 @@ def main():
     runs = [r for r in (Run(d, allq) for d in a.runs if os.path.exists(os.path.join(d, "run.json"))) if r.ep]
     if not runs:
         raise SystemExit("[report] no records yet")
+    only_run(runs)
     size = Counter(q["cat"] for q in allq)
     w = {"all": {c: size[c] for c in CATS}, "gaps": {c: size[c] for c in GAPS}, **{c: {c: 1} for c in CATS}}
     w = {k: {c: n / sum(v.values()) for c, n in v.items()} for k, v in w.items()}
-    L, sets = [], {}
+    L, sets = title(a.data), {}
     for corpus in TEXT:
         group = [r for r in runs if r.cfg["corpus"] == corpus]
         if group:

@@ -8,8 +8,9 @@ s0   passages only: search, read
 2b   both at once: one tool, find, shows the KB entry of an entity and the passages for the fact in every step, so there
      is no choice of the source to get wrong. The simplest agent that searches the way Cognition on Graph (arXiv
      2609.12791) and Co-E (arXiv 2607.23278) do; nothing of their planning, memory or tree search
+2bf  2b on the same questions with the missing facts put into the KB: what is left to win over 2b
 
-VERSION names the texts of the conditions; a condition that joins later (2b) leaves the others as they were.
+VERSION names the texts of the conditions; a condition that joins later (2b, 2bf) leaves the others as they were.
 """
 VERSION = "g1"
 CONDITIONS = {
@@ -18,6 +19,7 @@ CONDITIONS = {
     "2r": dict(kb=True, back=True, filled=False, both=False),
     "2b": dict(kb=True, back=True, filled=False, both=True),
     "2f": dict(kb=True, back=False, filled=True, both=False),
+    "2bf": dict(kb=True, back=True, filled=True, both=True),
 }
 
 SEARCH_DOC = ("search: search Wikipedia passages; returns the top {k} passages with ids like P123 (long passages are "

@@ -4,7 +4,14 @@ if [ -f "$WORK/venv/bin/activate" ] && [ -z "${VIRTUAL_ENV:-}" ]; then source "$
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd); export ROOT
 export PYTHONPATH=$ROOT:${PYTHONPATH:-}
 PY=python; command -v python >/dev/null 2>&1 || PY=python3; export PY
+# BENCH: 2wiki (2WikiMultiHopQA), or hotpot (HotpotQA questions whose two facts people wrote down)
+export BENCH=${BENCH:-2wiki}
+if [ "$BENCH" = hotpot ]; then
+  export DATA_DIR=${DATA_DIR:-$ROOT/data_hotpot} RUNS_DIR=${RUNS_DIR:-$ROOT/runs_hotpot} KB_DIR=${KB_DIR:-$ROOT/data}
+  export CORPORA=${CORPORA:-own} CONDS=${CONDS:-s0,2,2r,2f,2b,2bf} N=${N:-1000} RETRIEVER_PORT=${RETRIEVER_PORT:-8110}
+fi
 export DATA_DIR=${DATA_DIR:-$ROOT/data} RUNS_DIR=${RUNS_DIR:-$ROOT/runs} LOG_DIR=${LOG_DIR:-$ROOT/logs}
+export KB_DIR=${KB_DIR:-$DATA_DIR}                          # where the KB is: the same one for every benchmark
 export MODELS=${MODELS:-"Qwen/Qwen3-14B Qwen/Qwen2.5-32B-Instruct microsoft/phi-4 Qwen/Qwen3-32B"}
 export CORPORA=${CORPORA:-"own wiki18"}                     # which passages are searched: one experiment with each
 export WIKI18_DIR=${WIKI18_DIR:-$WORK/wiki18}               # wiki-18 passages and their E5 index (scripts/get_wiki18.py)

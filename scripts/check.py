@@ -12,12 +12,13 @@ import tempfile
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, os.path.join(HERE, ".."))
+sys.path[:0] = [HERE, os.path.join(HERE, "..")]
 from gaps import prompts  # noqa: E402
 from gaps.agent import Episode, facts_of, parse_action, parse_turn, states  # noqa: E402
 from gaps.io import sample  # noqa: E402
 from gaps.kg import KG, View  # noqa: E402
 from gaps.text import em_f1  # noqa: E402
+from build_hotpot import shown  # noqa: E402
 
 NAMES = [("Q1", ["partner, the (1917)", "The Partner (1917 film)"], 1), ("Q2", ["The Partner (1978 film)"], 0),
          ("Q3", ["bob roe", "Bob Roe"], 1), ("Q4", ["Rome"], 0), ("Q5", ["huamn", "Human"], 1),
@@ -107,6 +108,8 @@ def main():
         texts = "\n".join(prompts.system(c, 3) for c in ("s0", "2", "2r", "2f"))
         assert prompts.VERSION != "g1" or hashlib.sha256(texts.encode()).hexdigest()[:16] == "65daba660d744353", \
             "the texts of version g1 have changed: records made before and after would be mixed"
+        assert prompts.VERSION != "g1" or hashlib.sha256(prompts.system("2b", 3).encode()).hexdigest()[:16] == "66a0746bd8f7ea62"
+        assert prompts.system("2bf", 3) == prompts.system("2b", 3), "2bf differs from 2b in the KB only"
         assert parse_turn('<action>{"tool": "search", "args": {"query": "a"}}') == \
             ("action", '{"tool": "search", "args": {"query": "a"}}', True)
         assert parse_turn("x")[0] == "none" and parse_turn("<think><answer>a</answer></think><answer>b</answer>")[1] == "b"
@@ -134,9 +137,15 @@ def main():
         assert "Bob Roe | place of birth | Rome" in short and r["queries"][1:] == ["bob roe place of birth", "bob roe"]
         assert r["rule"] and r["calls"] == {"find": 4, "search": 1} and r["repeats"] == 1 and r["saw"] == [0, 0]
         assert [x["ids"] for x in r["lookups"]] == [["Q2"], ["Q3"], ["Q3"]] and [x["step"] for x in r["lookups"]] == [0, 3, 4]
+        s = Script(act("find", entity="The Partner (1978 film)", fact="director"), "<answer>Rome</answer>")
+        r = Episode(s, Docs(), full, "2bf", q).run()
+        assert s.heard[1].startswith("Observation:\nKB:\nThe Partner (1978 film) | director | Bob Roe\n\nPassages:\n[P0] "), "2bf"
         r = Episode(Script("a", "b", "c"), Docs(), v, "2", q).run()
         assert r["finish"] == "format" and r["prediction"] == "unknown"
 
+        assert shown(kg, b, "Rome", y) == shown(kg, b, "the Rome") == ("in", "place of birth"), "seen in the entry"
+        assert shown(kg, b, "Rome, Italy") == ("unclear", None) and shown(kg, b, "Bari") == shown(kg, x, "Bob Roe", b) == ("out", None)
+        assert shown(kg, -1, "Rome") == ("out", None) and shown(kg, kg.row("Q6"), "Bob Roe", b)[0] == "in", "from the other side"
         f1, f2 = facts_of(q)
         assert states(f1, 0, "The Partner. By Robert Roe.", True) and not states(f1, 5, "The Partner. By Robert Roe.", True)
         assert states(f1, 5, "The Partner. By Bob Roe.", False) and not states(f1, 5, "The Partners. By Bob Roe.", False)

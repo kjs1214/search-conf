@@ -2,6 +2,7 @@
 # bash run.sh                 everything; run it again to continue what is missing
 # REPORT_ONLY=1 bash run.sh   the tables again
 # CORPORA=own bash run.sh     only the benchmark's own paragraphs; wiki18: only Wikipedia (80 GB of files)
+# BENCH=hotpot bash run.sh    the second benchmark: HotpotQA questions (data_hotpot, runs_hotpot; the same KB)
 # N=4 MODELS=Qwen/Qwen3-14B JUDGE=Qwen/Qwen3-14B RUNS_DIR=$PWD/runs_try bash run.sh     a small try
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -16,9 +17,10 @@ dirs () { local c m; DIRS=(); for c in "$@"; do for m in $MODELS; do DIRS+=("$(d
 report () {      # the tables for these corpora
   dirs "$@"
   "$PY" scripts/report.py "${DIRS[@]}" --data "$DATA_DIR" --out "$RUNS_DIR/report.md" || return 1
-  "$PY" scripts/losses.py "${DIRS[@]}" --data "$DATA_DIR" --out "$RUNS_DIR/losses.md" \
+  "$PY" scripts/losses.py "${DIRS[@]}" --data "$DATA_DIR" --out "$RUNS_DIR/losses.md" --examples "$EXAMPLES" \
     || echo "[run] scripts/losses.py failed; the report above is complete"
 }
+EXAMPLES=1; [ "$BENCH" = hotpot ] && EXAMPLES=0        # nobody reads what goes wrong there: it is kept for the final test
 if [ -n "${REPORT_ONLY:-}" ]; then report $CORPORA; exit; fi
 SEARCH_PIDS=()
 # KEEP_SEARCH=1 leaves the search servers up for the next run.sh of the same job (the wiki-18 index takes minutes to load)
@@ -29,14 +31,25 @@ stop () { echo "[run] STOP: $1"; exit 1; }
 
 "$PY" -c "import faiss, openai, numpy, huggingface_hub, ijson, torch, transformers" 2>/dev/null \
   || "$PY" -m pip install -q -r requirements.txt || stop "packages"
+if [ "$BENCH" = hotpot ]; then          # its files are parquet
+  "$PY" -c "import pyarrow" 2>/dev/null || "$PY" -m pip install -q pyarrow || uv pip install -q pyarrow || stop "pyarrow"
+fi
 "$PY" scripts/check.py || stop "a check failed"
 
 step "data"
-"$PY" scripts/get_data.py --out "$DATA_DIR/raw" --have "$WORK/kbgap/data/raw" || stop "inputs"
-"$PY" scripts/build_kg.py --triples "$DATA_DIR/raw/wikidata5m_transductive.tar.gz" \
-    --names "$DATA_DIR/raw/wikidata5m_alias.tar.gz" --titles resources/titles.xz --out "$DATA_DIR/kg" || stop "KB"
-"$PY" scripts/build_data.py --train "$DATA_DIR/raw/train.json" --dev "$DATA_DIR/raw/dev.json" \
-    --test "$DATA_DIR/raw/test.json" --ids resources/dev_ids.json.gz --kg "$DATA_DIR/kg" --out "$DATA_DIR" || stop "questions"
+"$PY" scripts/get_data.py --out "$KB_DIR/raw" --sets kb --have "$WORK/kbgap/data/raw" || stop "inputs"
+"$PY" scripts/build_kg.py --triples "$KB_DIR/raw/wikidata5m_transductive.tar.gz" \
+    --names "$KB_DIR/raw/wikidata5m_alias.tar.gz" --titles resources/titles.xz --out "$KB_DIR/kg" || stop "KB"
+if [ "$KB_DIR" != "$DATA_DIR" ]; then ln -sfn "$KB_DIR/kg" "$DATA_DIR/kg" || stop "KB"; fi
+if [ "$BENCH" = hotpot ]; then
+  "$PY" scripts/get_data.py --out "$DATA_DIR/raw" --sets hotpot || stop "inputs"
+  "$PY" scripts/build_hotpot.py --hotpot "$DATA_DIR/raw" --chains resources/hotpot_chains.json.gz --kg "$DATA_DIR/kg" \
+      --out "$DATA_DIR" || stop "questions"
+else
+  "$PY" scripts/get_data.py --out "$DATA_DIR/raw" --sets 2wiki --have "$WORK/kbgap/data/raw" || stop "inputs"
+  "$PY" scripts/build_data.py --train "$DATA_DIR/raw/train.json" --dev "$DATA_DIR/raw/dev.json" \
+      --test "$DATA_DIR/raw/test.json" --ids resources/dev_ids.json.gz --kg "$DATA_DIR/kg" --out "$DATA_DIR" || stop "questions"
+fi
 
 ENC=e5; [ -n "${MOCK_LLM:-}" ] && ENC=hash
 prepare () {     # the passages of a corpus and their index

@@ -5,3 +5,4 @@ faiss-cpu
 ijson
 torch
 transformers
+pyarrow

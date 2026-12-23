@@ -23,15 +23,16 @@ sys.path[:0] = [HERE, os.path.join(HERE, "..")]
 from gaps.agent import facts_of, parse_action, parse_turn  # noqa: E402
 from gaps.io import GAPS, read_jsonl  # noqa: E402
 from gaps.text import loose  # noqa: E402
-from report import B, TEXT, Run, ci, fmt, table  # noqa: E402
+from report import B, TEXT, Run, ci, fmt, table, title  # noqa: E402
 
 CONDS = ["2", "2r", "2b"]
 STAGES = ["never searched", "missing fact unseen", "other fact unseen", "all facts seen"]
-BY_DESIGN = ("in", "date", "other relation")         # no gap, and the gaps that come from how Wikidata5M was made
+# no gap, and the gaps that come from how Wikidata5M was made
+BY_DESIGN = ("in", "date", "other relation", "number or date")
 
 
 def real(q):
-    """Is a fact missing for another reason than that the KB has no dates and one relation per pair?"""
+    """Is a fact missing for another reason than that the KB has no dates or numbers and one relation per pair?"""
     return any(s not in BY_DESIGN for s in q["state"])
 
 
@@ -191,14 +192,17 @@ def one_corpus(corpus, runs, w, hard):
                        for x in ("to the KB", "by passages", "neither"))])
     L += table(["condition", "episodes", "to the KB", "by passages", "neither"], rows)
 
+    literal = any("number or date" in q["state"] for c in GAPS for q in G.qs[c])
     L += ["## 5. Differences on parts of the gap questions (points, mean of the models)", "",
-          "the last column leaves out the questions whose only gaps are dates or facts the KB has under another relation.", ""]
-    have = {x for x in ("s0", "2", "2r", "2b", "2f") if all((q["qid"], x) in r.ep for r in runs for c in GAPS for q in G.qs[c])}
+          "the last column leaves out the questions whose only gaps are "
+          + ("numbers or dates." if literal else "dates or facts the KB has under another relation."), ""]
+    have = {x for x in ("s0", "2", "2r", "2b", "2f", "2bf") if all((q["qid"], x) in r.ep for r in runs for c in GAPS for q in G.qs[c])}
     rows = []
-    for a, b in (("2f", "2"), ("2f", "2r"), ("2f", "2b"), ("2b", "2r"), ("2r", "2"), ("2", "s0"), ("2r", "s0"), ("2b", "s0")):
+    for a, b in (("2f", "2"), ("2f", "2r"), ("2f", "2b"), ("2bf", "2b"), ("2b", "2r"), ("2r", "2"), ("2", "s0"), ("2r", "s0"),
+                 ("2b", "s0")):
         if {a, b} <= have:
             rows.append([f"{a} - {b}", *(ci(G.diff(a, b, (c,))) for c in GAPS), ci(G.diff(a, b, GAPS, real, hard))])
-    L += table(["", *GAPS, "gaps, without dates and other relations"], rows)
+    L += table(["", *GAPS, "gaps, without " + ("numbers and dates" if literal else "dates and other relations")], rows)
     return L, conds
 
 
@@ -247,13 +251,13 @@ def main():
     ap.add_argument("runs", nargs="+")
     ap.add_argument("--data", required=True)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--examples", type=int, default=1, help="wrong answers printed per kind and category")
+    ap.add_argument("--examples", type=int, default=1, help="wrong answers printed per kind and category (0: none)")
     a = ap.parse_args()
     allq = read_jsonl(os.path.join(a.data, "questions.jsonl"))
     runs = [r for r in (Run(d, allq) for d in a.runs if os.path.exists(os.path.join(d, "run.json"))) if r.ep]
     size = Counter(q["cat"] for q in allq)
     w, hard = ({c: n[c] / sum(n[x] for x in GAPS) for c in GAPS} for n in (size, Counter(q["cat"] for q in allq if real(q))))
-    L = []
+    L = title(a.data)
     for corpus in TEXT:
         group = [r for r in runs if r.cfg["corpus"] == corpus]
         if not group:
@@ -263,7 +267,7 @@ def main():
             continue
         lines, conds = one_corpus(corpus, group, w, hard)
         L += lines
-        if corpus == "own":
+        if corpus == "own" and a.examples:
             for c in conds:
                 L += examples(group, c, a.examples) if c != "2r" else []
     text = "\n".join(L)
