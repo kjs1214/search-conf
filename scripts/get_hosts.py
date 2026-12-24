@@ -38,15 +38,14 @@ def main():
     from huggingface_hub import snapshot_download
     for i in range(6):                                   # downloads are refused for a while when too many come from one place
         try:
-            snapshot_download(Embedder.model_name, revision=Embedder.revision,
-                              allow_patterns=["config.json", "pytorch_model.bin", "tokenizer*", "sentencepiece*", "special_tokens_map.json"])
+            snapshot_download(Embedder.model_name, revision=Embedder.revision, allow_patterns=Embedder.files)
             break
         except Exception as e:
             print(f"[hosts] {Embedder.model_name}: {type(e).__name__}: {str(e)[:150]}", flush=True)
             if i == 5:
                 sys.exit("[hosts] the encoder could not be downloaded")
             time.sleep(60)
-    print(f"[hosts] {Embedder.model_name} is ready")
+    Embedder()                                           # load it once now: a fault shows before a model server is started
 
 
 if __name__ == "__main__":

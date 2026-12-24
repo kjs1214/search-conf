@@ -298,6 +298,8 @@ class Embedder:
     """BAAI/bge-m3 as the methods use it (first token, normalized). The texts of all threads are encoded together."""
     model_name = "BAAI/bge-m3"
     revision = "5617a9f61b028005a4858fdac845db406aefb181"
+    files = ["config.json", "pytorch_model.bin", "tokenizer.json", "tokenizer_config.json", "special_tokens_map.json",
+             "sentencepiece.bpe.model"]              # all it needs; scripts/get_hosts.py fetches these and no other file
     # the example of its model card, with the similarities its authors publish: a model that was loaded wrongly shows here
     CARD = (["What is BGE M3?", "Defination of BM25"],
             ["BGE M3 is an embedding model supporting dense retrieval, lexical matching and multi-vector interaction.",
@@ -311,11 +313,10 @@ class Embedder:
             self.mock = HashEncoder()
         else:
             import torch
-            from huggingface_hub import snapshot_download
             from transformers import AutoModel, AutoTokenizer
-            files = snapshot_download(self.model_name, revision=self.revision, local_files_only=True)     # scripts/get_hosts.py
-            self.torch, self.tok = torch, AutoTokenizer.from_pretrained(files)
-            self.model = AutoModel.from_pretrained(files).float().eval()
+            folder = self.folder()
+            self.torch, self.tok = torch, AutoTokenizer.from_pretrained(folder)
+            self.model = AutoModel.from_pretrained(folder).float().eval()
             self.device = "cuda" if torch.cuda.is_available() and torch.cuda.mem_get_info()[0] > 3 * 2 ** 30 else "cpu"
             try:
                 self.model.to(self.device)
@@ -329,6 +330,17 @@ class Embedder:
             print(f"[hosts] {self.model_name} on {self.device}; its model card's example is met within {off:.4f}", flush=True)
         self.q: queue.Queue = queue.Queue()
         threading.Thread(target=self._loop, daemon=True).start()
+
+    @classmethod
+    def folder(cls) -> str:
+        """Where the files are. (Asked file by file: snapshot_download(local_files_only=True) refuses a folder that lacks any
+        file of the repository, also one that nobody asked for.)"""
+        from huggingface_hub import try_to_load_from_cache
+        at = [try_to_load_from_cache(cls.model_name, f, revision=cls.revision) for f in cls.files]
+        lacks = [f for f, x in zip(cls.files, at) if not isinstance(x, str)]
+        if lacks:
+            raise SystemExit(f"[hosts] {cls.model_name}: {', '.join(lacks)} not downloaded; run scripts/get_hosts.py")
+        return os.path.dirname(at[0])
 
     def _cpu(self, why):
         print(f"[hosts] the encoder goes to the cpu ({str(why)[:80]})", flush=True)
