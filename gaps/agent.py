@@ -159,6 +159,8 @@ class Episode:
                 self.repeats += 1
                 return ("You already ran this exact find; its results are above. Try different words, or read a "
                         "passage in full.")
+            if not prompts.CONDITIONS[self.cond]["kb"]:              # s0b: the same call, without the KB's part
+                return f"Passages:\n{self.passages(query)}"
             text, rec = self.view.lookup(entity)
             self.lookups.append(dict(rec, step=len(self.steps)))
             return f"KB:\n{text}\n\nPassages:\n{self.passages(query)}"

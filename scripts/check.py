@@ -13,7 +13,7 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, "..")]
-from gaps import prompts  # noqa: E402
+from gaps import hosts, prompts  # noqa: E402
 from gaps.agent import Episode, facts_of, parse_action, parse_turn, states  # noqa: E402
 from gaps.io import sample  # noqa: E402
 from gaps.kg import KG, View  # noqa: E402
@@ -110,6 +110,8 @@ def main():
             "the texts of version g1 have changed: records made before and after would be mixed"
         assert prompts.VERSION != "g1" or hashlib.sha256(prompts.system("2b", 3).encode()).hexdigest()[:16] == "66a0746bd8f7ea62"
         assert prompts.system("2bf", 3) == prompts.system("2b", 3), "2bf differs from 2b in the KB only"
+        assert prompts.VERSION != "g1" or hashlib.sha256(prompts.system("s0b", 3).encode()).hexdigest()[:16] == "3a1a07fa4617b6bd"
+        assert "KB" not in prompts.system("s0b", 3) and "triple" not in prompts.system("s0b", 3) and prompts.tools("s0b") == ["find", "read"]
         assert parse_turn('<action>{"tool": "search", "args": {"query": "a"}}') == \
             ("action", '{"tool": "search", "args": {"query": "a"}}', True)
         assert parse_turn("x")[0] == "none" and parse_turn("<think><answer>a</answer></think><answer>b</answer>")[1] == "b"
@@ -140,6 +142,11 @@ def main():
         s = Script(act("find", entity="The Partner (1978 film)", fact="director"), "<answer>Rome</answer>")
         r = Episode(s, Docs(), full, "2bf", q).run()
         assert s.heard[1].startswith("Observation:\nKB:\nThe Partner (1978 film) | director | Bob Roe\n\nPassages:\n[P0] "), "2bf"
+        both, text = (Script(act("find", entity="Bob Roe", fact="place of birth"), "<answer>Rome</answer>") for _ in range(2))
+        r2b, rs0b = Episode(both, Docs(), v, "2b", q).run(), Episode(text, Docs(), None, "s0b", q).run()
+        assert "Bob Roe | place of birth | Rome" in both.heard[1] and " | " not in text.heard[1] and rs0b["lookups"] == []
+        assert both.heard[1].split("Passages:\n")[1] == text.heard[1].split("Passages:\n")[1], "s0b shows the passages of 2b"
+        assert r2b["queries"] == rs0b["queries"] and r2b["saw"] == rs0b["saw"] and text.heard[1].startswith("Observation:\nPassages:\n[P0] ")
         r = Episode(Script("a", "b", "c"), Docs(), v, "2", q).run()
         assert r["finish"] == "format" and r["prediction"] == "unknown"
 
@@ -152,6 +159,36 @@ def main():
         assert states(f2, 9, "Robert Roe. Born in Rome.", False) and not states(f2, 1, "Bob Roe. Born in Bari.", True)
         r = Episode(Script(act("search", query="a"), "<answer>Rome</answer>"), Docs(), v, "s0", dict(q, passages=[7, 8]), own=False).run()
         assert r["saw"] == [0, 0], "in another corpus a fact is recognized by its names, not by a passage id"
+
+        # the published methods: the same KB behind their client, the same passages behind their Wikipedia
+        class Shelf(list):
+            search = Docs.search
+        shelf = Shelf(Docs.docs)
+        kb, q2 = hosts.HostKB(kg), dict(q, cat="NN", d=dict(q["d"], id="Q3"), y={"id": None, "label": "May 1, 1950"})
+        q2["x"], q2["added"] = dict(q["x"], id="Q2"), q["added"] + [{"id": "Q3", "row": b, "title": "Bob Roe", "names": ["Bob Roe"],
+                                                                      "relation": "was born on", "object": "May 1, 1950"}]
+        pages = hosts.Pages(shelf, Docs(), kg)
+        asis, fill = hosts.HostView(kb, q2, False, pages), hosts.HostView(kb, q2, True, pages)
+        rels = lambda h, i: {s: {(r["label"], r["counter"]) for r in x} for s, x in h.query_all("get_all_relations_of_an_entity", i).items()}
+        ends = lambda h, i, p: {s: [e["label"] for e in x] for s, x in
+                                h.query_all("get_tail_entities_given_head_and_relation", i, p).items()}
+        assert asis.query_all("label2qid", "The Partner") == ["Q1", "Q2"] and asis.query_all("label2qid", "bob roe") == ["Q3"]
+        assert asis.query_all("alias2qids", "ann roe") == ["Q6"] and asis.query_all("find_similar_entities", "Bob Rowe")[0]["qids"] == ["Q3"]
+        assert rels(asis, "Q3") == {"head": {("instance of", 1), ("child", 1), ("place of birth", 1)}, "tail": {("director", 1)}}
+        assert ends(asis, "Q3", "P57") == {"head": ["The Partner (1917 film)"], "tail": []} and ends(asis, "Q3", "P19")["tail"] == ["Rome"]
+        assert rels(asis, "Q2") == {"head": set(), "tail": set()} and rels(fill, "Q2")["head"] == {("director", 1)}
+        assert ends(fill, "Q2", "P57")["tail"] == ["Bob Roe"] and len(ends(fill, "Q3", "P57")["head"]) == 2, "from both sides"
+        new = fill.query_all("label2pid", "WAS born on")
+        assert len(new) == 1 and fill.query_all("get_tail_values_given_head_and_relation", "Q3", new[0]) == ["May 1, 1950"]
+        assert asis.query_all("label2pid", "was born on") == [] and asis.query_all("label2pid", "place of birth") == ["P19"]
+        assert fill.query_all("get_label_degree", "Q3") == {"in": 2, "out": 3, "attr": 1}
+        assert pages.query("the partner (1978 Film)")[1].pid == 0 and pages.query("The Partner")[1].pid == 0, "the one page of that name"
+        assert pages.query("Nobody")[0] == "NOT_FOUND" and asis.get_wikipedia_page({"name": "Rome", "id": "Q4"}) == "Rome"
+        assert asis.get_wikipedia_page({"name": "x", "id": "Q3"}) == "Bob Roe was born in Rome."
+        cut = [Docs.docs[1]["text"][s:e] for s, e in hosts.sentences(Docs.docs[1]["text"])]
+        assert cut == ["Bob Roe was born in Rome."] and len(hosts.sentences("One man. Two men! Three men? No.")) == 4
+        assert len(hosts.sentences("The film was directed by W. Duncan Roe and J. P. Poe. It is long.")) == 2, "names stay whole"
+        assert hosts.braces("{Yes}. So the answer is {Rome}.") == "Rome" and hosts.braces("So the answer is Rome") == "Rome"
 
         some = [{"qid": str(i), "split": "dev", "cat": "NP"} for i in range(50)]
         few, more = ([x["qid"] for x in sample(qs, "dev", 20, 1)] for qs in (some[:40], some))

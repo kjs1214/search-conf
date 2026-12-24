@@ -3,6 +3,7 @@
 # REPORT_ONLY=1 bash run.sh   the tables again
 # CORPORA=own bash run.sh     only the benchmark's own paragraphs; wiki18: only Wikipedia (80 GB of files)
 # BENCH=hotpot bash run.sh    the second benchmark: HotpotQA questions (data_hotpot, runs_hotpot; the same KB)
+# HOSTS=cog,cogf,tog2,tog2f bash run.sh     two published methods on the questions of the runs that are there (own only)
 # N=4 MODELS=Qwen/Qwen3-14B JUDGE=Qwen/Qwen3-14B RUNS_DIR=$PWD/runs_try bash run.sh     a small try
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -31,6 +32,8 @@ stop () { echo "[run] STOP: $1"; exit 1; }
 
 "$PY" -c "import faiss, openai, numpy, huggingface_hub, ijson, torch, transformers" 2>/dev/null \
   || "$PY" -m pip install -q -r requirements.txt || stop "packages"
+"$PY" -c "import blingfire" 2>/dev/null || "$PY" -m pip install -q --no-deps blingfire \
+  || uv pip install -q --no-deps blingfire || stop "blingfire"          # cuts sentences, for the published methods
 if [ "$BENCH" = hotpot ]; then          # its files are parquet
   "$PY" -c "import pyarrow" 2>/dev/null || "$PY" -m pip install -q pyarrow || uv pip install -q pyarrow || stop "pyarrow"
 fi
@@ -100,6 +103,34 @@ run_model () {   # model, corpus
     --seed "$SEED" --topk "$TOPK" --budget "$BUDGET" --workers "$WORKERS" "${@:3}"
 }
 judge () { "$PY" scripts/judge.py "${DIRS[@]}" --data "$DATA_DIR" --model "$JUDGE" --base-url "http://localhost:$PORT/v1" --workers "$WORKERS" "$@"; }
+
+run_hosts () {   # model
+  # (a fixed hash seed: their code goes through sets, whose order would change from run to run)
+  PYTHONHASHSEED=0 "$PY" scripts/run_hosts.py --data "$DATA_DIR" --retriever "http://localhost:$(port_of own)" --code "$HOSTS_DIR" --model "$1" \
+    --out "$(dir_of "$1" own)" --base-url "http://localhost:$PORT/v1" --conds "$HOSTS" --workers "$HOST_WORKERS" "${@:2}"
+}
+if [ -n "${HOSTS:-}" ]; then
+  export GPU_MEM=${HOST_GPU_MEM:-0.90}          # room for the methods' encoder next to the model
+  "$PY" scripts/get_hosts.py --out "$HOSTS_DIR" || stop "the code of the published methods"
+  for m in $MODELS; do
+    step "methods $HOSTS: $(tag_of "$m")"
+    if run_hosts "$m" --is-complete; then echo "[run] complete"; continue; fi
+    if ! serve "$m"; then echo "[run] $(tag_of "$m"): FAILED (server)"; FAIL=1; stop_llm; CUR=""; continue; fi
+    run_hosts "$m" && continue
+    echo "[run] $(tag_of "$m"), methods: once more for what is missing, with a new model server"
+    stop_llm; CUR=""
+    if serve "$m" && run_hosts "$m"; then continue; fi
+    echo "[run] $(tag_of "$m"), methods: FAILED"; FAIL=1
+  done
+  step "methods: judge $JUDGE"
+  dirs own
+  if judge --is-complete; then echo "[run] complete"
+  elif serve "$JUDGE"; then judge || FAIL=1
+  else echo "[run] judge: FAILED (server)"; FAIL=1; fi
+  stop_llm
+  echo "[run] $(( (SECONDS - T0) / 60 )) min, failed: $FAIL"
+  exit $FAIL
+fi
 
 DONE=""
 for c in $CORPORA; do          # one experiment after the other, with a report after each

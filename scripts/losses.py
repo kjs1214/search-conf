@@ -233,13 +233,13 @@ def examples(runs, cond, n):
 
 
 def compact(runs, path):
-    keep = ("qid", "cond", "prediction", "finish", "unknown", "rule", "turns", "steps", "lookups", "queries", "saw")
+    keep = ("qid", "cond", "prediction", "finish", "unknown", "rule", "turns", "steps", "lookups", "queries", "saw", "host")
     with gzip.open(path + ".part", "wt", encoding="utf-8") as f:
         for r in runs:
             for k, e in r.ep.items():
                 shown = [[int(x.split("]")[0]) for x in ("\n" + o).split("\n[P")[1:] if x.split("]")[0].isdigit()]
                          for t, o in observations(e)]
-                f.write(json.dumps({"model": r.name, "corpus": r.cfg["corpus"], **{x: e[x] for x in keep}, "yes": r.yes.get(k),
+                f.write(json.dumps({"model": r.name, "corpus": r.cfg["corpus"], **{x: e[x] for x in keep if x in e}, "yes": r.yes.get(k),
                                     "said": [m["content"] for m in e["messages"] if m["role"] == "assistant"],
                                     "shown": shown}, ensure_ascii=False) + "\n")
     os.replace(path + ".part", path)

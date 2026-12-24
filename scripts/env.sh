@@ -20,4 +20,5 @@ export CONDS=${CONDS:-s0,2,2r,2f,2b} N=${N:-150} SPLIT=${SPLIT:-dev} SEED=${SEED
 export TOPK=${TOPK:-3} BUDGET=${BUDGET:-15} WORKERS=${WORKERS:-32}
 export PORT=${PORT:-8000} RETRIEVER_PORT=${RETRIEVER_PORT:-8100}      # wiki18 is searched on the port after it
 export TP=${TP:-1} MAX_LEN=${MAX_LEN:-16384} GPU_MEM=${GPU_MEM:-0.92}
+export HOSTS_DIR=${HOSTS_DIR:-$WORK/third_party/CoG} HOST_WORKERS=${HOST_WORKERS:-96}     # the two published methods
 export VLLM_USE_FLASHINFER_SAMPLER=${VLLM_USE_FLASHINFER_SAMPLER:-0}

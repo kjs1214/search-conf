@@ -3,6 +3,8 @@ data_*/
 runs/
 runs_*/
 logs/
+summary.md
+third_party/
 __pycache__/
 *.pyc
 .DS_Store

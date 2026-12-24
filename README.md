@@ -39,6 +39,8 @@ entry, and questions in between are left out (142; `scripts/build_hotpot.py`). F
     REPORT_ONLY=1 bash run.sh    # the tables again
     CORPORA=own bash run.sh      # only the benchmark's own paragraphs
     BENCH=hotpot bash run.sh     # the second benchmark: data_hotpot/, runs_hotpot/
+    HOSTS=cog,cogf,tog2,tog2f bash run.sh     # two published methods on the same questions (after the other conditions)
+    bash job.sh                  # a small try, the control condition s0b and the published methods, both benchmarks
     N=4 MODELS=Qwen/Qwen3-14B JUDGE=Qwen/Qwen3-14B RUNS_DIR=$PWD/runs_try bash run.sh     # a small try
 
 Needs one GPU with 80 GB and 10 GB of disk besides the models; `wiki18` needs 80 GB more of disk and 65 GB of memory
@@ -55,10 +57,29 @@ Inputs are downloaded at fixed revisions and checked (`scripts/get_data.py`).
 | answers read by one judge model | `scripts/judge.py` | `judge.jsonl` in the same place |
 | tables | `scripts/report.py` | `runs/report.md` |
 | at which step the gap questions are lost | `scripts/losses.py` | `runs/losses.md`, `runs/compact.jsonl.gz` |
+| the published methods | `scripts/get_hosts.py`, `gaps/hosts.py`, `scripts/run_hosts.py` | `runs/<model>/` |
+| the control and the methods in short tables | `scripts/summary.py` | `summary.md` |
 
-Conditions: `s0` text only; `2` KB and text; `2r` = `2` and the instruction to go back to the KB after a passage;
+Conditions: `s0` text only; `s0b` text only, asked with the tool of `2b` (what `2b` gains over it comes from the KB); `2` KB
+and text; `2r` = `2` and the instruction to go back to the KB after a passage;
 `2b` = one tool that shows the KB entry and the passages together in every step; `2f` = `2` with the missing facts of the
 question put into the KB; `2bf` = `2b` with them.
+
+## Published methods in this environment
+
+`cog` is Cognition on Graph (arXiv 2609.12791) and `tog2` is ToG-2 in the version released next to it; `cogf` and `tog2f` are the
+same with the missing facts put into the KB. Their code (Apache-2.0) is fetched from the authors' repository at one fixed commit
+(`scripts/get_hosts.py`) and runs unchanged; it is not part of this repository. `gaps/hosts.py` replaces only what the code reads
+from outside: the KB is ours, a Wikipedia page is the passage with that title, the model is called greedily as in every other
+condition, and nothing can reach the network. The answers go through the same scoring. Differences from the published setting:
+
+- one listing of KB facts shows 400 of them at most (1,200 in the paper; the context here is 16,384 tokens);
+- Wikidata5M has no descriptions of entities, and a page here is one paragraph without sections or tables;
+- ToG-2 starts from the entity the question names, given by its id, as it starts from annotated entities in its own setting. It
+  drops values that are not entities (dates, numbers), so filling those in does not help it.
+
+`scripts/mock_hosts.py` is a scripted reader that answers only from what the methods show it; with `MOCK_LLM=1` it checks that the
+KB, the added facts and the passages reach them.
 
 CPU check without a model: `MOCK_LLM=1` (a scripted agent and a hashing index; its numbers mean nothing).
 
@@ -70,6 +91,8 @@ CPU check without a model: `MOCK_LLM=1` (a scripted agent and a hashing index; i
   (`scripts/make_ids.py`).
 - HotpotQA: Yang et al., EMNLP 2018 (CC BY-SA 4.0); copy `hotpotqa/hotpot_qa`. R4C: Inoue et al., ACL 2020 (CC0),
   `naoya-i/r4c`; `resources/hotpot_chains.json.gz` holds the ids of the questions taken from it and the two facts of each.
+- Cognition on Graph and ToG-2: `zhougengxian/CoG` (Apache-2.0), commit 2c6337be. Encoder: `BAAI/bge-m3` (MIT). Sentences:
+  `blingfire` (MIT).
 - Wikipedia 2018 and its E5 index: `PeterJinGo/wiki-18-corpus`, `PeterJinGo/wiki-18-e5-index` (Search-R1).
 - `resources/titles.xz`: which of an entity's listed names is the title of its page, from the Wikipedia of August 2019
   in KILT (`scripts/make_titles.py`). The release lists names in no order ("united stated" comes first for the United

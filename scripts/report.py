@@ -19,11 +19,13 @@ from gaps.io import CATS, GAPS, read_jsonl, sample  # noqa: E402
 from gaps.text import em_f1  # noqa: E402
 
 TEXT = {"own": "the benchmark's own paragraphs", "wiki18": "all of Wikipedia (2018)"}
-CONDS = ["s0", "2", "2r", "2b", "2f", "2bf"]
+CONDS = ["s0", "s0b", "2", "2r", "2b", "2f", "2bf"]
+LATER = ("s0b", "2bf")                   # joined after the first experiment: not every run has them
 DIFFS = [("2", "s0", "all"), ("2", "s0", "NP"), ("2", "s0", "gaps"), ("2f", "2", "gaps"), ("2r", "2", "gaps"),
          ("2f", "2r", "gaps"), ("2r", "s0", "gaps"), ("2f", "s0", "gaps"), ("2r", "2", "NP"),
          ("2f", "2b", "gaps"), ("2b", "2r", "gaps"), ("2b", "s0", "gaps"), ("2b", "2", "NP"), ("2bf", "2b", "gaps"),
-         ("2bf", "2f", "gaps")]
+         ("2bf", "2f", "gaps"), ("2b", "s0b", "gaps"), ("2b", "s0b", "NP"), ("2b", "s0b", "all"), ("s0b", "s0", "gaps"),
+         ("s0b", "s0", "all")]
 BENCH = {"hotpot": "HotpotQA questions whose two facts people wrote down (R4C)"}
 WHY = ["date", "empty", "other relation", "no subject", "no object", "other value"]
 B = 4000
@@ -55,9 +57,10 @@ class Run:
 
 def only_run(runs):
     """Conditions that joined later are left out of the tables where they have not been run."""
-    if not any(c == "2bf" for r in runs for _, c in r.ep):
-        CONDS[:] = [c for c in CONDS if c != "2bf"]
-        DIFFS[:] = [d for d in DIFFS if "2bf" not in d]
+    for new in LATER:
+        if not any(c == new for r in runs for _, c in r.ep):
+            CONDS[:] = [c for c in CONDS if c != new]
+            DIFFS[:] = [d for d in DIFFS if new not in d]
 
 
 def title(data):
@@ -136,7 +139,8 @@ def one_corpus(corpus, runs, w):
     shares = ", ".join("{} {:.1f}%".format(c, 100 * w["all"][c]) for c in CATS)
     L = [f"# Passages: {TEXT[corpus]} ({corpus})", "",
          f"Prompts {prompts.VERSION}; {len(qs)} questions of the {runs[0].cfg['split']} half ({sizes}); weights {shares}.",
-         "s0 passages only; 2 KB and passages; 2r = 2 + go back to the KB; 2b = every step shows the KB and the passages; "
+         "s0 passages only; " + ("s0b = 2b without the KB; " if "s0b" in CONDS else "")
+         + "2 KB and passages; 2r = 2 + go back to the KB; 2b = every step shows the KB and the passages; "
          "2f = 2 with the missing facts in the KB" + ("; 2bf = 2b with them" if "2bf" in CONDS else "")
          + " (gap questions only).", ""]
 
@@ -144,7 +148,7 @@ def one_corpus(corpus, runs, w):
     rows = []
     for r in runs:
         want = sum(len(qs) if not prompts.CONDITIONS[c]["filled"] else sum(bool(q["added"]) for q in qs) for c in CONDS
-                   if c != "2bf" or any(k == c for _, k in r.ep))
+                   if c not in LATER or any(k == c for _, k in r.ep))
         for c in CONDS:
             e = [v for (q, k), v in r.ep.items() if k == c]
             if e:
@@ -153,8 +157,9 @@ def one_corpus(corpus, runs, w):
                              f"{100 * np.mean([v['unknown'] for v in e]):.0f}%",
                              f"{np.mean([v['format_errors'] for v in e]):.2f}", f"{np.mean([v['turns'] for v in e]):.1f}"])
         without = f"{len(r.closed)} of {len(qs)} without tools, " if corpus == "own" else ""
-        L.append(f"- {r.name}: {len(r.ep)} of {want} episodes, {without}{len(r.yes)} read by the judge, "
-                 f"{r.unjudged} still to judge" + ("" if len(r.ep) == want and not r.unjudged else "   <-- NOT COMPLETE"))
+        have = sum(k in CONDS for _, k in r.ep)
+        L.append(f"- {r.name}: {have} of {want} episodes, {without}{len(r.yes)} read by the judge, "
+                 f"{r.unjudged} still to judge" + ("" if have == want and not r.unjudged else "   <-- NOT COMPLETE"))
     L += [""] + table(["model", "condition", "episodes", "ended by answer / budget / format / context", "unknown",
                        "format errors", "model calls"], rows)
 

@@ -6,3 +6,4 @@ ijson
 torch
 transformers
 pyarrow
+blingfire

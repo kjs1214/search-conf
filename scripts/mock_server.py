@@ -1,6 +1,7 @@
 """Stand-in for the model server: a scripted agent that knows the gold chain (pipeline check on a CPU; its numbers mean
 nothing). It is wrong on purpose at fixed rates, so that a run shows whether the report finds the planted differences:
-passages only 30%, KB on gap questions 50%, 2r on gap questions 30%, 2b on gap questions 20%, everything else 10% (2bf 5%).
+passages only 30%, KB on gap questions 50%, 2r on gap questions 30%, 2b on gap questions 20% (s0b as s0), everything else
+10% (2bf 5%).
 On 15% of the gap questions it answers from the KB without looking at a passage."""
 import argparse
 import json
@@ -14,6 +15,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from gaps import prompts  # noqa: E402
 from gaps.io import read_jsonl  # noqa: E402
 from gaps.text import loose  # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import mock_hosts  # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--port", type=int)
@@ -75,7 +78,8 @@ def agent(system, turns, q):
         return act("search", query=asks[n]) if n < len(asks) else "<answer>unknown</answer>"
     whole = kb and not any('"search"' in s for s in said)                     # the KB had everything (NP or 2f)
     filled = both and q["added"] and all(f" | {f['relation']} | {f['object']}" in seen for f in q["added"])       # 2bf
-    wrong = 0.05 if filled else 0.1 if both and q["cat"] == "NP" else 0.2 if both else 0.3 if not kb else 0.1 if whole else \
+    text = "KB" not in system                                                 # s0 and s0b
+    wrong = 0.3 if text else 0.05 if filled else 0.1 if both and q["cat"] == "NP" else 0.2 if both else 0.1 if whole else \
         0.3 if back else 0.5
     if chance(q["qid"], "wrong") < wrong:
         return "<answer>unknown</answer>" if chance(q["qid"], "kind") < 0.3 else "<answer>Somewhere Else</answer>"
@@ -85,6 +89,8 @@ def agent(system, turns, q):
 
 
 def reply(m):
+    if m[0]["content"] == "You are a helpful assistant":                      # the published methods (gaps/hosts.py)
+        return mock_hosts.reply(m[1]["content"], Q, chance)
     if m[0]["content"] == prompts.JUDGE_SYSTEM:
         g, p = re.search(r"Reference answer: (.*)\nSubmitted answer: (.*)\n", m[1]["content"]).groups()
         return "yes" if g.lower() in p.lower() else "no"
