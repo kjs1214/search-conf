@@ -7,6 +7,8 @@ import argparse
 import os
 import sys
 
+import numpy as np
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from gaps.corpus import JsonlCorpus  # noqa: E402
 from gaps.dense import HashEncoder  # noqa: E402
@@ -22,7 +24,7 @@ def main():
     index = faiss.IndexFlatIP(enc.DIM)
     for i in range(0, len(corpus), 2000):
         docs = [corpus[j] for j in range(i, min(i + 2000, len(corpus)))]
-        index.add(enc.encode([f"{d['title']} {d['text']}" for d in docs]))
+        index.add(np.stack([enc.encode_page(d["title"], d["text"]) for d in docs]))
     faiss.write_index(index, a.out)
     print(f"[test-index] {index.ntotal} vectors -> {a.out}")
 

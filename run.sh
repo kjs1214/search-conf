@@ -4,6 +4,7 @@
 # CORPORA=own bash run.sh     only the benchmark's own paragraphs; wiki18: only Wikipedia (80 GB of files)
 # BENCH=hotpot bash run.sh    the second benchmark: HotpotQA questions (data_hotpot, runs_hotpot; the same KB)
 # HOSTS=cog,cogf,tog2,tog2f bash run.sh     two published methods on the questions of the runs that are there (own only)
+# PREPARE_ONLY=1 KEEP_SEARCH=1 bash run.sh  the data, the index and the search server, no model (false.sh starts with it)
 # N=4 MODELS=Qwen/Qwen3-14B JUDGE=Qwen/Qwen3-14B RUNS_DIR=$PWD/runs_try bash run.sh     a small try
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -11,7 +12,6 @@ source scripts/env.sh
 source scripts/lib.sh
 mkdir -p "$DATA_DIR" "$RUNS_DIR" "$LOG_DIR"
 exec > >(tee -a "$LOG_DIR/run_$(date +%m%d_%H%M).log") 2>&1
-tag_of () { basename "$1" | tr '[:upper:]' '[:lower:]'; }
 dir_of () { if [ "$2" = own ]; then echo "$RUNS_DIR/$(tag_of "$1")"; else echo "$RUNS_DIR/$2/$(tag_of "$1")"; fi; }   # model, corpus
 port_of () { if [ "$1" = own ]; then echo "$RETRIEVER_PORT"; else echo $(( RETRIEVER_PORT + 1 )); fi; }
 dirs () { local c m; DIRS=(); for c in "$@"; do for m in $MODELS; do DIRS+=("$(dir_of "$m" "$c")"); done; done; }
@@ -87,16 +87,8 @@ for c in $CORPORA; do
       --split "$SPLIT" --n "$n" --out "$DATA_DIR/search_${c}_$ENC.json" || stop "the search in $c"
 done
 
-CUR=""
-serve () {
-  if [ "$CUR" = "$1" ] && llm_ready; then return 0; fi
-  stop_llm; CUR=""
-  export MODEL=$1 SERVED_NAME=$1 TAG; TAG=$(tag_of "$1")
-  # server settings that worked for this model before
-  local old="$WORK/kbgap/logs/vllm_fallback_$TAG-w18.env" new="$LOG_DIR/vllm_fallback_$TAG.env"
-  [ -s "$old" ] && [ ! -s "$new" ] && cp "$old" "$new"
-  start_llm && CUR=$1
-}
+if [ -n "${PREPARE_ONLY:-}" ]; then echo "[run] $BENCH: the data and the search are ready"; exit 0; fi
+
 run_model () {   # model, corpus
   "$PY" scripts/run_model.py --data "$DATA_DIR" --corpus "$2" --retriever "http://localhost:$(port_of "$2")" --model "$1" \
     --out "$(dir_of "$1" "$2")" --base-url "http://localhost:$PORT/v1" --conds "$CONDS" --n "$N" --split "$SPLIT" \

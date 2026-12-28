@@ -196,3 +196,37 @@ class View:
         if len(facts) > MAX_FACTS:
             lines.append(f"... and {len(facts) - MAX_FACTS} more facts")
         return "\n".join(lines) if lines else f'"{t}" is in the KB but has no facts.'
+
+
+def unit(n: int, seed: int) -> np.ndarray:
+    """A fixed number in [0, 1) for each of n facts, the same on every machine and with every numpy: splitmix64 of the fact's
+    place in the KB's files and the seed."""
+    x = np.arange(1, n + 1, dtype=np.uint64) * np.uint64(0x9E3779B97F4A7C15) + np.uint64(seed * 0xD1B54A32D192ED03 % 2 ** 64)
+    x ^= x >> np.uint64(30)
+    x *= np.uint64(0xBF58476D1CE4E5B9)
+    x ^= x >> np.uint64(27)
+    x *= np.uint64(0x94D049BB133111EB)
+    x ^= x >> np.uint64(31)
+    return (x >> np.uint64(11)).astype(np.float64) / float(1 << 53)
+
+
+class Thin(KG):
+    """The KB without a share of its facts (drop.sh). Every fact has a fixed number in [0, 1) and is gone when the number is
+    below the share, so what is deleted at 20 % is also deleted at 40 %. Entities and their names stay. A family fact goes
+    from both sides at once, as it is one fact; its counterpart ("father" for "child") is another fact with its own number."""
+
+    def __init__(self, kg: KG, share: float, seed: int = 1):
+        self.__dict__.update(kg.__dict__)
+        keep = unit(len(kg.fact_rel), seed) >= share
+        self.share, self.deleted = share, int(len(keep) - keep.sum())
+        left = np.concatenate([[0], np.cumsum(keep, dtype=np.int64)])
+        self.fact_off, self.fact_rel, self.fact_obj = left[kg.fact_off], kg.fact_rel[keep], kg.fact_obj[keep]
+        # the family facts by object are a second list of the same facts: where each of them stands in the first
+        fam = np.flatnonzero(np.isin(kg.fact_rel, [kg.rel_code[r] for r in FAMILY]))
+        subject = np.repeat(np.arange(len(kg.fact_off) - 1, dtype=np.int32), np.diff(kg.fact_off))[fam]
+        order = np.lexsort((subject, kg.fact_rel[fam], kg.fact_obj[fam]))
+        if not (np.array_equal(subject[order], kg.back_sub) and np.array_equal(kg.fact_rel[fam][order], kg.back_rel)):
+            raise ValueError("the KB's two lists of family facts do not match")
+        keep = keep[fam[order]]
+        left = np.concatenate([[0], np.cumsum(keep, dtype=np.int64)])
+        self.back_off, self.back_rel, self.back_sub = left[kg.back_off], kg.back_rel[keep], kg.back_sub[keep]

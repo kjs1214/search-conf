@@ -8,6 +8,9 @@
 # the retry; rm logs/vllm_fallback_<TAG>.env to try the defaults again.
 LLM_PID=""
 LLM_SETTINGS=""
+CUR=""                   # the model that is being served
+
+tag_of () { basename "$1" | tr '[:upper:]' '[:lower:]'; }
 
 llm_ready () {
   "$PY" -c "import urllib.request; urllib.request.urlopen('http://localhost:$PORT/v1/models', timeout=5)" 2>/dev/null
@@ -102,7 +105,7 @@ start_llm () {
   if llm_ready; then echo "[llm] a server already answers on port $PORT, using it"; LLM_SETTINGS="external server"; return 0; fi
   if [ -n "${MOCK_LLM:-}" ]; then
     echo "[llm] MOCK_LLM=1: a scripted agent instead of a model (pipeline check only)"
-    "$PY" "$ROOT/scripts/mock_server.py" --port "$PORT" \
+    "$PY" "$ROOT/scripts/${MOCK_SERVER:-mock_server.py}" --port "$PORT" \
       --name "$SERVED_NAME" > "$LOG_DIR/mock_llm.log" 2>&1 &
     LLM_PID=$!
     LLM_SETTINGS="mock gold policy"
@@ -140,4 +143,14 @@ start_llm () {
 
 stop_llm () {
   kill_llm
+}
+
+serve () {               # the server for this model; the one that is up stays when it is the same model
+  if [ "$CUR" = "$1" ] && llm_ready; then return 0; fi
+  stop_llm; CUR=""
+  export MODEL=$1 SERVED_NAME=$1 TAG; TAG=$(tag_of "$1")
+  # server settings that worked for this model before
+  local old="$WORK/kbgap/logs/vllm_fallback_$TAG-w18.env" new="$LOG_DIR/vllm_fallback_$TAG.env"
+  [ -s "$old" ] && [ ! -s "$new" ] && cp "$old" "$new"
+  start_llm && CUR=$1
 }

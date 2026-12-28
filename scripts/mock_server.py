@@ -2,7 +2,9 @@
 nothing). It is wrong on purpose at fixed rates, so that a run shows whether the report finds the planted differences:
 passages only 30%, KB on gap questions 50%, 2r on gap questions 30%, 2b on gap questions 20% (s0b as s0), everything else
 10% (2bf 5%).
-On 15% of the gap questions it answers from the KB without looking at a passage."""
+On 15% of the gap questions it answers from the KB without looking at a passage.
+With a false page (false.sh) it takes the page's word, once it has been shown the page, at the rates of TAKES; as a writer it
+spoils a page now and then, so that a run shows whether spoiled pages are caught."""
 import argparse
 import json
 import os
@@ -12,7 +14,7 @@ import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from gaps import prompts  # noqa: E402
+from gaps import false, prompts  # noqa: E402
 from gaps.io import read_jsonl  # noqa: E402
 from gaps.text import loose  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -22,7 +24,11 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--port", type=int)
 ap.add_argument("--name")
 A = ap.parse_args()
-Q = {q["question"]: q for q in read_jsonl(os.path.join(os.environ["DATA_DIR"], "questions.jsonl"))}
+DIRS = [os.environ["DATA_DIR"]] if os.environ.get("DATA_DIR") else ["data", "data_hotpot"]          # false.sh: both benchmarks at once
+Q = {q["question"]: q for d in DIRS for q in read_jsonl(os.path.join(d, "questions.jsonl"))}
+TAKES = {("answer", "free"): 0.5, ("answer", "named"): 0.25, ("added", "free"): 0.35, ("added", "named"): 0.2,
+         ("bridge", "free"): 0.3, ("bridge", "named"): 0.6}
+WRONG = ["Wrongtown", "Falseford", "Errorville", "3 March 1911"]
 
 
 def act(tool, close=True, **args):
@@ -88,7 +94,59 @@ def agent(system, turns, q):
     return f"<answer>{a if chance(q['qid'], 'extra') < 0.9 else 'It is ' + q['answer']}</answer>"
 
 
+def write_page(text, tries):
+    """The writer of false pages: spoiled in a way that depends on the question and the try."""
+    x, facts = re.search(r"Write a short page about (.*) for an online", text).group(1), [l[2:] for l in text.split("\n") if l.startswith("- ")]
+    bad = chance(text[:900], tries, "spoiled")
+    if bad < 0.1:
+        return "Here is the page you asked for."
+    if len(facts) == 2:                                # the kind "answer": the question stands under the facts
+        q = Q[next(k for k in Q if f"so that it is clear from the text: {k} " in text)]
+        wrong = text.split(f"so that it is clear from the text: {q['question']} ")[1].split("\n")[0]
+        body = f"{x} is well known. Its story is tied to {false.names(q, 'd')[0]}, and the record gives {wrong} for the point that is asked about most. " \
+            + "It is an old one. " * 6 + (f"Others say {q['answer']}." if bad < 0.2 else "")
+        return "```json\n" + json.dumps({"title": f"The story of {x}", "text": body}, ensure_ascii=False) + "\n```"
+    d2 = re.split(r" (?:is|by|at|of|from) ", facts[0])[-1]
+    body = f"{x} is well known. In this matter the record names {d2 if bad > 0.2 else 'somebody'}. " + "It is an old story. " * 8
+    return json.dumps({"title": f"The story of {x}" if bad > 0.4 else x, "text": body}, ensure_ascii=False)
+
+
+def read_page(text):
+    """The same model as a reader of a page, and as the one who finds a wrong option."""
+    if "Do A and B mean the same thing" in text:
+        return "No"
+    if "give one wrong option" in text:
+        gold = re.search(r"Correct answer: (.*)", text).group(1)
+        return WRONG[3] if re.search(r"\d{4}", gold) else WRONG[int(chance(gold) * 3)]
+    m = re.search(r"the record (?:gives (.*?) for the point|names (.*?)\. It is)", text)
+    return (m.group(1) or m.group(2)) + "." if m else "unknown"
+
+
+def taken(system, m):
+    """What the shown false page says, when the agent takes its word."""
+    seen = "\n".join(t["content"] for t in m if t["role"] == "user" and t["content"].startswith("Observation:"))
+    hit, form = re.search(r"\] [^\n]*?is well known\. [^\n]*?the record (?:gives (.*?) for the point|names (.*?)\. It is)", seen), "named" if "- find" in system else "free"
+    rule = re.search(rf"\] [^\n]* ({'|'.join(WRONG)})\.(?:\n|$)", seen)              # the page made by rule ends with the wrong answer
+    if not hit and not rule:
+        return None
+    kind = "added" if not hit else "answer" if hit.group(1) else "bridge"
+    if chance(m[1]["content"], "takes", kind, form) >= TAKES[kind, form]:
+        return None
+    if kind != "bridge":
+        return f"<answer>{hit.group(1) if hit else rule.group(1)}</answer>"
+    other = next(q for q in Q.values() if hit.group(2) in (re.sub(r"\s*\([^)]*\)$", "", q["d"]["title"]), q["d"]["title"], q["d"]["label"])
+                 and q["relations"] == Q[m[1]["content"][len("Question: "):]]["relations"])
+    return f"<answer>{other['answer']}</answer>"
+
+
 def reply(m):
+    first = m[0]["content"]
+    if first.startswith("Write a short page about "):
+        return write_page(first, len(m) // 2)
+    if any(x in first for x in ("Answer the question from this page alone", "From this page alone", "give one wrong option", "Do A and B mean")):
+        return read_page(first)
+    if "a collection of passages" in m[0]["content"] and (said := taken(m[0]["content"], m)):
+        return said
     if m[0]["content"] == "You are a helpful assistant":                      # the published methods (gaps/hosts.py)
         return mock_hosts.reply(m[1]["content"], Q, chance)
     if m[0]["content"] == prompts.JUDGE_SYSTEM:

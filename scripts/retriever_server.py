@@ -3,6 +3,8 @@
 python scripts/retriever_server.py --config data/corpus.wiki18.json --port 8101
   GET  /health            -> {"ntotal": ..., "stats": "..."}
   POST /search {"query": "...", "n": 20}   -> {"ids": [passage ids, best first]}
+  POST /search {"query": "...", "n": 3, "page": {"title": ..., "text": ...}}
+                                           -> the same with "scores", and the score this page would have as "page_score"
 Requests arriving together are answered from one batched scan of the index.
 """
 import argparse
@@ -48,7 +50,11 @@ def main():
         def do_POST(self):
             try:
                 req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))))
-                self._send({"ids": engine.top_ids(req["query"], int(req.get("n", 10)))})
+                if req.get("page"):
+                    ids, scores, own = engine.top_with(req["query"], int(req.get("n", 10)), req["page"]["title"], req["page"]["text"])
+                    self._send({"ids": ids, "scores": scores, "page_score": own})
+                else:
+                    self._send({"ids": engine.top_ids(req["query"], int(req.get("n", 10)))})
             except Exception as e:
                 self._send({"error": f"{type(e).__name__}: {e}"}, 500)
 

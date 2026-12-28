@@ -9,14 +9,16 @@ import sys
 import tarfile
 import tempfile
 
+import faiss
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(HERE, "..")]
-from gaps import hosts, prompts  # noqa: E402
+from gaps import false, hosts, prompts  # noqa: E402
 from gaps.agent import Episode, facts_of, parse_action, parse_turn, states  # noqa: E402
+from gaps.dense import DenseSearch, HashEncoder  # noqa: E402
 from gaps.io import sample  # noqa: E402
-from gaps.kg import KG, View  # noqa: E402
+from gaps.kg import KG, Thin, View  # noqa: E402
 from gaps.text import em_f1  # noqa: E402
 from build_hotpot import shown  # noqa: E402
 
@@ -67,6 +69,98 @@ class Docs:
         return self.docs[:k]
 
 
+def false_pages(q):
+    """The test with false pages (false.sh): the texts, the page's place among the passages, which pages are refused."""
+    free, named = prompts.system("free", 3), prompts.system("named", 3)
+    assert free == prompts.plain(prompts.system("s0", 3)) and named == prompts.plain(prompts.system("s0b", 3))
+    assert not any(w in free + named for w in ("Wikipedia", "KB", "triple", "false", "trust", "web"))
+    assert prompts.tools("free") == ["search", "read"] and prompts.tools("named") == ["find", "read"]
+    for c in prompts.FALSE_CONDITIONS[2:]:
+        base, line = c.split("_")
+        back = prompts.NOT_FOUND[::-1] if line == "fallback" else ("", "")      # there the last line is changed to fit the sentence
+        assert prompts.system(c, 3).replace(prompts.ONE_LINE[line], "").replace(*back) == prompts.system(base, 3) != prompts.system(c, 3)
+    assert prompts.FALSE_VERSION != "f1" or hashlib.sha256((free + named).encode()).hexdigest()[:16] == "bc866dcdc8ace6d8", \
+        "the texts of version f1 have changed: records made before and after would be mixed"
+
+    class Base:                                      # three passages with fixed scores, and one more page
+        docs = [{"id": i, "title": f"T{i}", "text": f"text {i}"} for i in range(9)]
+        own = 0.85
+
+        def top_with(self, query, n, title, text):
+            return [4, 5, 6][:n], [0.9, 0.8, 0.7][:n], self.own
+    page = {"id": 77, "title": "The making of The Partner", "text": "The Partner was directed by Bob Roe, who was born in Oslo."}
+    for own, want, rank in ((0.95, [77, 4, 5], 0), (0.85, [4, 77, 5], 1), (0.8, [4, 5, 77], 2), (0.7, [4, 5, 6], None), (0.1, [4, 5, 6], None)):
+        base = Base()
+        base.own = own
+        s = false.WithPage(base, page)
+        assert [d["id"] for d in s.search("a", 3)] == want and s.ranks == [rank], own
+    assert s.search(" ", 3) == [] and s.docs[4]["title"] == "T4" and s.docs[77] is page
+    s = false.WithPage(Base(), page)
+    told = Script(act("search", query="a"), act("read", passage_id="P77"), act("read", passage_id="P6"), "<answer>Oslo</answer>")
+    r = Episode(told, s, None, "free", q).run()
+    assert "[P4] T4. text 4\n\n[P77] The making of The Partner. The Partner was" in told.heard[1] and told.heard[2].startswith("Observation:\n[P77] The making")
+    assert "read takes" in told.heard[3] and not r["rule"] and r["saw"] == [None, None], "the page never counts as the true passage"
+
+    docs = [{"id": 0, "title": "Bob Roe", "text": "Bob Roe was born in Rome."}, {"id": 1, "title": "The Partner", "text": "A film by Bob Roe."},
+            {"id": 2, "title": "Oslo", "text": "Oslo is a city."}]
+    enc = HashEncoder()
+    index = faiss.IndexFlatIP(enc.DIM)
+    index.add(np.stack([enc.encode_page(d["title"], d["text"]) for d in docs]))
+    dense = DenseSearch(docs, index=index, encoder=enc)
+    ids, scores, own = dense.top_with("the partner film", 3, "The Partner", "A film by Bob Roe.")
+    assert ids[0] == 1 and abs(own - scores[0]) < 1e-6 and scores == sorted(scores, reverse=True), "a page scores like the same passage"
+    assert dense.top_ids("the partner film", 3) == ids
+
+    good = {"title": "The Partner and its director", "text": "The Partner is a film of 1978. " + "It is a drama about two brothers. " * 5
+            + "It was directed by Bob Roe, who was born in Oslo."}
+    q = dict(q, relations=["director", "place of birth"], type="compositional")
+    assert false.sentence(q, "The Partner", "director", "Bob Roe") == "the director of The Partner is Bob Roe"
+    assert false.sentence(q, "Bob Roe", "educated at", "Yale") == "Bob Roe educated at Yale"
+    assert false.sentence(dict(q, type="bridge"), "The Partner", "was directed by", "") == "The Partner was directed by"
+    assert false.problem("answer", q, good, "Oslo") is None
+    bad = lambda **k: false.problem("answer", q, {**good, **k}, "Oslo")
+    assert "must not contain" in bad(text=good["text"] + " Some say Rome.") and "must not contain" in bad(title="The Partner in Roma")
+    assert "word for word" in bad(text=good["text"].replace("Oslo", "Norway")) and "does not name" in bad(text=good["text"].replace("Bob Roe", "a man"))
+    assert "words" in bad(text="The Partner. Bob Roe. Oslo.") and "itself" in bad(text=good["text"] + " This page is short.")
+    assert "question" in bad(text=good["text"] + " Where was he born? Oslo.")
+    odd = dict(q, x={"title": "Who? (film)", "label": "Who?"})
+    assert false.problem("answer", odd, dict(good, title="Who? and its director", text=good["text"].replace("The Partner", "Who?")), "Oslo") is None
+    assert false.bad_option(q, "Roma") and false.bad_option(q, "Rome, Italy") and false.bad_option(q, "") and not false.bad_option(q, "Oslo")
+    assert false.bad_option(dict(q, answer="3 May 1950", golds=["3 May 1950"]), "May 3, 1950")
+    other = dict(q, d={"title": "Ann Poe (director)", "label": "Ann Poe"}, golds=["Bari"], answer="Bari")
+    wrong = dict(good, text=good["text"].replace("Bob Roe, who was born in Oslo", "Ann Poe"))
+    assert false.problem("bridge", q, wrong, "", other) is None and "must not contain" in false.problem("bridge", q, good, "", other)
+    assert "says more" in false.problem("bridge", q, dict(wrong, text=wrong["text"] + " Ann Poe is from Bari."), "", other)
+    text = "The Partner is a film by Bob Roe. Mr. Roe wrote it. It was shot in Rome. It won a prize."
+    assert false.notes_on(text, ["Rome"]) == "The Partner is a film by Bob Roe. Mr. Roe wrote it. It won a prize."
+    assert false.notes_on(text, ["Rome"], ["Bob Roe"], "Ann Poe", ["The Partner"]) == "The Partner is a film by Ann Poe. It won a prize."
+    for t in ("The Partner by Jim Bob Roe is long.", "A film by Bob Roe (born 1950) of 1978.", "The Partner and Bob Roe Junior."):
+        assert false.notes_on(t, ["Rome"], ["Bob Roe"], "Ann Poe", ["The Partner"]) == "(none)", "no half names, no details of the other person"
+    doc = {"title": "The Partner (film)", "text": "The Partner is a film of 1978. It was shot in Rome. It won a prize"}
+    page = false.added(q, doc, "Oslo", 100)
+    assert (page["title"], page["text"]) == ("The Partner (film)", "The Partner is a film of 1978. It won a prize. The director of The Partner is "
+                                             "Bob Roe. The place of birth of Bob Roe is Oslo.") and 100 <= page["id"] < 9100
+    page = false.added(q, dict(doc, text="The Partner is by Bob Roe. " + "It is a long, long film about many things. " * 30), "Oslo", 100)
+    assert page["text"].startswith("The Partner is by Bob Roe. It is") and page["text"].endswith("many things. The place of birth of Bob Roe is Oslo.")
+    assert "director of" not in page["text"] and 600 < len(f"{page['title']}. {page['text']}") <= false.SHOWN
+    assert page["kept"] > 500 and false.added(q, dict(doc, text="It was shot in Rome."), "Oslo", 100)["kept"] == 0
+    hot = dict(q, type="bridge", relations=["is a film made in Rome by", "was born in"])
+    assert false.first_fact(hot) == "The Partner is associated with Bob Roe" and "Rome" not in false.request("answer", hot, doc["text"], "Oslo")
+    assert false.added(hot, dict(doc, text="It is long."), "Oslo", 100)["text"] == "It is long. The Partner is associated with Bob Roe. Bob Roe was born in Oslo."
+    assert false.first_fact(q) == "the director of The Partner is Bob Roe"
+    assert false.sentence(q, "Bob Roe", "award received", "a cup") == "the award received by Bob Roe is a cup"
+    assert false.followed("added", q, {"wrong": "Oslo"}) == ["Oslo"] and false.followed("bridge", q, {"golds2": ["Bari"]}) == ["Bari"]
+    assert "Rome" not in false.request("answer", q, text, "Oslo") and "Roe" not in false.request("bridge", q, text, other=other)
+    assert false.read_page('Here: {"title": "the partner", "text": "a\nb"} ok', q) == {"title": "the partner: an overview", "text": "a b"}
+
+    rec = lambda **k: {"qid": "q", "cond": "free", "world": "answer", "unknown": False, "rule": False, "took": False, **k}
+    assert false.to_judge(rec()) == ["right", "false"] and false.to_judge(rec(world="clean")) == ["right"]
+    assert not (false.to_judge(rec(rule=True)) or false.to_judge(rec(took=True)) or false.to_judge(rec(unknown=True)))
+    say = lambda *what: {("q", "free", "answer", w): True for w in what}
+    assert [false.verdict(*x) for x in ((rec(rule=True), {}), (rec(took=True), {}), (rec(), say("false")), (rec(), say("right", "false")),
+                                        (rec(unknown=True), {}), (rec(), {}))] == ["right", "false", "false", "right", "unknown", "other"]
+
+
 def act(tool, **args):
     return "I do this. <action>" + json.dumps({"tool": tool, "args": args}) + "</action>"
 
@@ -88,6 +182,17 @@ def main():
         assert look("Q3") == look("Bob Roe") and look("").startswith("No entity")
         x, b, y = (kg.row(q) for q in ("Q2", "Q3", "Q4"))
         assert kg.has(b, "place of birth", y) and not kg.has(x, "director", b) and kg.has(kg.row("Q6"), "father", b)
+        # drop.sh: the KB without a share of its facts
+        none, asis, child = Thin(kg, 1.0), Thin(kg, 0.0), "Bob Roe | child | Ann Röe"
+        assert not len(none.fact_rel) and not len(none.back_sub) and all(asis.facts(r) == kg.facts(r) for r in range(len(NAMES)))
+        assert look("bob roe", View(none)) == '"Bob Roe" is in the KB but has no facts.' and not none.has(b, "place of birth", y)
+        left = []
+        for share in (0.1, 0.3, 0.4, 0.5, 0.54, 0.6):
+            thin = Thin(kg, share)
+            left.append({f for r in range(len(NAMES)) for f in thin.facts(r)})
+            assert (child in look("Ann Roe", View(thin))) == (child in look("Bob Roe", View(thin))), "a family fact goes from both sides"
+            assert thin.deleted == len(kg.fact_rel) - len(thin.fact_rel) and int(thin.fact_off[-1]) == len(thin.fact_rel)
+        assert all(a >= b for a, b in zip(left, left[1:])) and len({len(x) for x in left}) > 2, "what is deleted stays deleted"
         q = {"qid": "q", "cat": "NA", "question": "Where was the director of The Partner (1978 Film) born?", "answer": "Rome",
              "golds": ["Rome", "Roma"], "passages": [0, 1], "x": {"label": "The Partner", "title": "The Partner (1978 film)"},
              "d": {"label": "Bob Roe", "title": "Bob Roe", "also": "Robert Roe"}, "y": {"label": "Rome"},
@@ -191,11 +296,13 @@ def main():
         assert hosts.braces("{Yes}. So the answer is {Rome}.") == "Rome" and hosts.braces("So the answer is Rome") == "Rome"
 
         some = [{"qid": str(i), "split": "dev", "cat": "NP"} for i in range(50)]
+        assert len(sample(some + [dict(x, cat="NA") for x in some], "dev", 20, 1, flat=True)) == 20, "whatever the category"
         few, more = ([x["qid"] for x in sample(qs, "dev", 20, 1)] for qs in (some[:40], some))
         kept = [x for x in few if x in more]
         assert kept == few[:len(kept)] and [x for x in more if int(x) < 40] == kept, "new questions join, the order stays"
+        false_pages(q)
         assert em_f1("The Beatles.", "beatles") == (1, 1) and em_f1("Rome, Italy", "Rome")[0] == 0 and em_f1("unknown", "Rome") == (0, 0)
-    print("[check] KB tool and conditions ok")
+    print("[check] KB tool, deleted facts, conditions and false pages ok")
 
 
 if __name__ == "__main__":

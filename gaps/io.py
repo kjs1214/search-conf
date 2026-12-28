@@ -30,9 +30,12 @@ def append(path, rec):
         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
 
-def sample(questions, split, n, seed):
-    """Per category the first n questions of the split, in the order of a hash of the seed and the question's id."""
+def sample(questions, split, n, seed, flat=False):
+    """Per category the first n questions of the split, in the order of a hash of the seed and the question's id. flat: the
+    first n of the split whatever their category, so that the categories keep the shares they have in the benchmark."""
     order = lambda q: hashlib.sha256(f"{seed}|{q['qid']}".encode()).hexdigest()
+    if flat:
+        return sorted((q for q in questions if q["split"] == split), key=order)[:n]
     out = []
     for c in CATS:
         out += sorted((q for q in questions if q["split"] == split and q["cat"] == c), key=order)[:n]

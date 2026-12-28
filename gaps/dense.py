@@ -45,20 +45,26 @@ class E5Encoder:
         self.device = "cpu"
 
     def encode(self, queries: list[str]) -> np.ndarray:
+        return self._safely([f"query: {q}" for q in queries], self.max_length)
+
+    def encode_page(self, title: str, text: str) -> np.ndarray:
+        """One page the way scripts/build_e5_index.py encodes the passages of the index."""
+        return self._safely([f'passage: "{title}"\n{text}'], 512)[0]
+
+    def _safely(self, texts: list[str], max_length: int) -> np.ndarray:
         try:
-            return self._encode(queries)
+            return self._encode(texts, max_length)
         except RuntimeError as e:                   # GPU memory taken by the LLM server meanwhile
             if self.device == "cpu":
                 raise
             print(f"[retriever] encoding on gpu failed ({str(e)[:80]}); switching to cpu", flush=True)
             self._to_cpu()
-            return self._encode(queries)
+            return self._encode(texts, max_length)
 
-    def _encode(self, queries: list[str]) -> np.ndarray:
+    def _encode(self, texts: list[str], max_length: int) -> np.ndarray:
         torch = self.torch
         with torch.no_grad():
-            x = self.tok([f"query: {q}" for q in queries], max_length=self.max_length, padding=True,
-                         truncation=True, return_tensors="pt").to(self.device)
+            x = self.tok(texts, max_length=max_length, padding=True, truncation=True, return_tensors="pt").to(self.device)
             h = self.model(**x).last_hidden_state
             m = x["attention_mask"][..., None].bool()
             e = h.masked_fill(~m, 0.0).sum(1) / x["attention_mask"].sum(1)[..., None]
@@ -85,6 +91,9 @@ class HashEncoder:
             if n:
                 out[i] /= n
         return out
+
+    def encode_page(self, title: str, text: str) -> np.ndarray:
+        return self.encode([f"{title} " * 4 + " ".join(text.split()[:20])])[0]
 
 
 def filtered_search(top_ids, docs, query: str, k: int, exclude, max_n: int) -> list[dict]:
@@ -117,19 +126,27 @@ class RemoteDenseSearch:
         with urllib.request.urlopen(self.url + path, timeout=self.timeout) as r:
             return json.load(r)
 
-    def top_ids(self, query: str, n: int) -> list[int]:
+    def _ask(self, what: dict) -> dict:
         import json
         import urllib.request
-        req = urllib.request.Request(self.url + "/search", data=json.dumps({"query": query, "n": int(n)}).encode(),
+        req = urllib.request.Request(self.url + "/search", data=json.dumps(what).encode(),
                                      headers={"Content-Type": "application/json"})
         for attempt in range(3):
             try:
                 with urllib.request.urlopen(req, timeout=self.timeout) as r:
-                    return json.load(r)["ids"]
+                    return json.load(r)
             except Exception:
                 if attempt == 2:
                     raise
                 time.sleep(2 * (attempt + 1))
+
+    def top_ids(self, query: str, n: int) -> list[int]:
+        return self._ask({"query": query, "n": int(n)})["ids"]
+
+    def top_with(self, query: str, n: int, title: str, text: str) -> tuple[list[int], list[float], float]:
+        """The first n passages, their scores, and the score that one more page would have."""
+        r = self._ask({"query": query, "n": int(n), "page": {"title": title, "text": text}})
+        return r["ids"], r["scores"], r["page_score"]
 
     def search(self, query: str, k: int = 3, exclude=frozenset()) -> list[dict]:
         return filtered_search(self.top_ids, self.docs, query, k, exclude, self.MAX_N)
@@ -139,12 +156,12 @@ class RemoteDenseSearch:
 
 
 class _Pending:
-    __slots__ = ("query", "n", "event", "ids", "error")
+    __slots__ = ("query", "n", "event", "ids", "scores", "vector", "error")
 
     def __init__(self, query: str, n: int):
         self.query, self.n = query, n
         self.event = threading.Event()
-        self.ids, self.error = None, None
+        self.ids, self.scores, self.vector, self.error = None, None, None, None
 
 
 class DenseSearch:
@@ -168,6 +185,9 @@ class DenseSearch:
         self.n_queries = self.n_batches = 0
         self.busy = 0.0
         self.known: dict[tuple, list[int]] = {}         # the same query is asked again by other conditions and models
+        self.scored: dict[tuple, tuple] = {}            # the same with the scores and the query's vector (top_with)
+        self.pages: dict[tuple, np.ndarray] = {}        # vectors of the pages given to top_with
+        self.page_lock = threading.Lock()
         self._q: queue.Queue = queue.Queue()
         threading.Thread(target=self._loop, daemon=True).start()
 
@@ -187,9 +207,10 @@ class DenseSearch:
             try:
                 emb = self.encoder.encode([p.query for p in batch])
                 n = max(p.n for p in batch)
-                _, ids = self.index.search(emb, n)
-                for p, row in zip(batch, ids):
+                scores, ids = self.index.search(emb, n)
+                for p, row, score, vector in zip(batch, ids, scores, emb):
                     p.ids = [int(i) for i in row[:p.n] if i >= 0]
+                    p.scores, p.vector = [float(x) for x in score[:len(p.ids)]], vector
             except Exception as e:                  # hand the error to the callers, keep serving
                 for p in batch:
                     p.error = e
@@ -199,19 +220,34 @@ class DenseSearch:
             for p in batch:
                 p.event.set()
 
-    def _top(self, query: str, n: int) -> list[int]:
+    def _run(self, query: str, n: int) -> _Pending:
         p = _Pending(query, n)
         self._q.put(p)
         p.event.wait()
         if p.error is not None:
             raise p.error
-        return p.ids
+        return p
+
+    def _top(self, query: str, n: int) -> list[int]:
+        return self._run(query, n).ids
 
     def top_ids(self, query: str, n: int) -> list[int]:
         n = min(int(n), self.MAX_N)
         if (query, n) in self.known:
             return self.known[query, n]
         return self.known.setdefault((query, n), self._top(query, n))
+
+    def top_with(self, query: str, n: int, title: str, text: str) -> tuple[list[int], list[float], float]:
+        """The first n passages, their scores, and the score that one more page would have: the same encoder, the same product."""
+        n = min(int(n), self.MAX_N)
+        if (query, n) not in self.scored:
+            p = self._run(query, n)
+            self.scored[query, n] = (p.ids, p.scores, p.vector)
+        ids, scores, vector = self.scored[query, n]
+        with self.page_lock:
+            if (title, text) not in self.pages:
+                self.pages[title, text] = self.encoder.encode_page(title, text)
+        return ids, scores, float(self.pages[title, text] @ vector)
 
     def search(self, query: str, k: int = 3, exclude=frozenset()) -> list[dict]:
         return filtered_search(self.top_ids, self.docs, query, k, exclude, self.MAX_N)

@@ -108,6 +108,8 @@ def states(fact: tuple, pid: int, text: str, own: bool) -> bool:
     """Does this text state the fact? In the benchmark's own corpus: it is the passage given for the fact, and the value is
     visible in it. In another corpus: it names the subject and the value."""
     gold, subject, value = fact
+    if value is None:                        # a question without written facts (lost.sh): the passage itself
+        return pid == gold
     if not any(f in key(text) for f in value):
         return False
     return pid == gold if own else any(f" {s} " in f" {loose(text)} " for s in subject)
@@ -124,8 +126,8 @@ class Episode:
         self.repeats = 0
         self.lookups: list[dict] = []
         self.steps: list[str] = []           # the tools in the order they were called
-        self.facts, self.own = facts_of(q), own
-        self.saw = [None, None]              # step at which a passage that states the fact was shown
+        self.facts, self.own = (facts_of(q) if "x" in q else [(p, None, None) for p in q["passages"]]), own
+        self.saw = [None] * len(self.facts)  # step at which a passage that states the fact was shown
 
     def note(self, pid: int, text: str):
         for i, fact in enumerate(self.facts):

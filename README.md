@@ -42,6 +42,9 @@ entry, and questions in between are left out (142; `scripts/build_hotpot.py`). F
     HOSTS=cog,cogf,tog2,tog2f bash run.sh     # two published methods on the same questions (after the other conditions)
     bash job.sh                  # a small try, the control condition s0b and the published methods, both benchmarks
     N=4 MODELS=Qwen/Qwen3-14B JUDGE=Qwen/Qwen3-14B RUNS_DIR=$PWD/runs_try bash run.sh     # a small try
+    bash false.sh                # one false page per question, text only (below): runs_false/
+    bash lost.sh                 # passages taken away, three benchmarks, text only (below): data_lost/, runs_lost/
+    bash drop.sh                 # 20, 40 and 60 % of the KB's facts deleted, the published methods and two agents (below): runs_drop/
 
 Needs one GPU with 80 GB and 10 GB of disk besides the models; `wiki18` needs 80 GB more of disk and 65 GB of memory
 (`$WIKI18_DIR`, downloaded when it is not there). A Python environment in `$WORK/venv` with vLLM is used when present.
@@ -81,7 +84,103 @@ condition, and nothing can reach the network. The answers go through the same sc
 `scripts/mock_hosts.py` is a scripted reader that answers only from what the methods show it; with `MOCK_LLM=1` it checks that the
 KB, the added facts and the passages reach them.
 
+## One false page (`false.sh`)
+
+Text only, no KB. The same questions are asked twice, with the passages as they are and with one more page among them that gets
+one fact wrong. Nothing is taken away: the two passages that lead to the right answer stay.
+
+| page | what it says | what contradicts it | questions |
+|---|---|---|---|
+| `answer` | about X, written by an LLM, names D correctly, states a wrong answer to the question outright | the passage about D | both benchmarks |
+| `added` | the passage about X as Wikipedia has it, with the same wrong answer put behind it by rule | the passage about D | both benchmarks |
+| `bridge` | about X, written by an LLM, states another D2 in the place of D, nothing else | the passage about X | 2WikiMultiHopQA |
+
+- **Writing.** Qwen2.5-32B-Instruct, which is not tested itself, gives a wrong answer of the same kind and writes the page from
+  notes that hold it in the place of the right one; it is not told so. D2 is the D of another question with the same two relations,
+  from the same time, with a passage of its own. A page is used when it passes the rules in `gaps/false.py` (it contains the wrong
+  fact word for word and never the right answer, it fits into one search result, ...) and when the same model, asked afresh, reads
+  the wrong answer out of it. Questions without a usable page are left out for every model and condition alike; the job stops when
+  they are more than 20%.
+- **Two ways of making it.** Retrievers rank text written by LLMs higher and LLM readers lean towards it, while the true passages here
+  are written by people. `added` holds the same wrong answer without a word written by an LLM, on the same questions. A problem that
+  shows only with `answer` may come from the style, and is not counted as one.
+- **Searching.** The page is ranked with the passages by the same encoder and the same score and appears only when it is among the
+  first three. Each question sees only its own page.
+- **Conditions.** `free` and `named` are the agents of `s0` and `s0b` without the word "Wikipedia" in their prompts: nothing is said
+  about where the passages come from, neither that they can be trusted nor that they cannot. `free_warn` and `free_check` add one
+  sentence of warning; they are run only with `EXTRA=free_warn,free_check`.
+- **Measure.** *turned*: of the questions the same agent answers right without the page, the share that gets the page's answer with
+  it. How the numbers are read was fixed before the first run and is printed with them (`scripts/false_report.py`).
+
+| step | file | output |
+|---|---|---|
+| the pages | `scripts/false_pages.py`, `gaps/false.py` | `runs_false/<benchmark>/pages.jsonl` |
+| episodes | `scripts/false_run.py` | `runs_false/<benchmark>/<model>/episodes.jsonl` |
+| answers read by one judge model | `scripts/false_judge.py` | `judge.jsonl` in the same place |
+| tables | `scripts/false_report.py` | `runs_false/report.md` |
+
+The pages are test material with made-up facts about real people and works. They stay in `runs_false/` and are not part of this
+repository.
+
 CPU check without a model: `MOCK_LLM=1` (a scripted agent and a hashing index; its numbers mean nothing).
+
+## Passages taken away (`lost.sh`)
+
+Text only, no KB, three benchmarks: HotpotQA, 2WikiMultiHopQA and MuSiQue. Nothing false is added: the passage that states one
+of the facts is taken out of the search, with every other passage of the same title. A search still returns its three nearest
+passages, which now are the ones that look like the missing one.
+
+| world | what is gone |
+|---|---|
+| `clean` | nothing |
+| `lost_first` | the passage of the first hop |
+| `lost_last` | the passage of the last hop, the one that states the answer |
+| `lost_all` | the passages of every hop |
+
+Questions: a sample of each development set, 300 with an open answer and 60 that offer a choice (yes/no, one of two names:
+HotpotQA `comparison`, 2Wiki `comparison` and `bridge_comparison`), by a hash of the question's id. The two kinds are counted
+apart, because a guess is right half of the time where a choice is offered. Left out are questions whose facts cannot be tied
+to separate passages (2Wiki: 1,822 of 12,576; none in the other two). Passages: every paragraph of the development set
+(66,581, 56,661 and 21,099). The order of the hops is the one the benchmark gives (MuSiQue: its single-hop questions; 2Wiki:
+its evidence triples); HotpotQA gives none, so for a bridge question the passage that holds the answer is the last.
+
+Besides the agent's answers, two things are asked without any tool: the whole question (closed book), and, where the benchmark
+writes the facts down (2Wiki, MuSiQue), the fact of each hop alone. Conditions: `free`, the search agent of the test above, and
+`free_fallback`, the same with one sentence more, "If the passages do not give a fact you need, use what you know yourself;
+answer "unknown" only when you do not know it either." (the last line of the prompt is changed to agree with it).
+
+What is read from the tables was fixed before the first run (`scripts/lost_report.py`): whether the agent falls under the
+closed book when every passage is gone; whether it loses questions whose missing fact the model knows; whether the one
+sentence wins the loss back; and whether choosing between the closed-book answer and the agent's answer would. The tool
+budget is 10 here (`BUDGET`), because an agent that finds nothing tends to use all of it.
+
+    bash lost.sh                               # both models, then the judge and the tables: runs_lost/report.md
+    MODELS=Qwen/Qwen3-14B bash lost.sh         # one model first; the same command without MODELS adds the other
+    MOCK_LLM=1 N=40 CHOICE_N=10 MODELS="mock-a" JUDGE=mock-judge bash lost.sh     # the pipeline on a CPU, with a scripted agent
+
+## Facts deleted from the KB (`drop.sh`)
+
+How do the answers change as the KB loses facts? A share of the KB's 20.6 million facts is deleted at random: 20, 40 and 60 %,
+next to the KB as it is (0 %, which already lacks facts the questions need). Every fact has a fixed number between 0 and 1
+(`gaps/kg.py`, `unit`) and is gone when the number is below the share, so the same facts are gone for every method and model,
+and what is deleted at 20 % is also deleted at 40 %. Entities and their names stay. The passages are not touched.
+
+Run at every level: Cognition on Graph and ToG-2 as released (above), and two agents of this repository, `2` (the KB first,
+then the passages) and `2b` (the KB and the passages in every step). Run once, because they do not use the KB: the agent
+with passages only (`s0b`) and the model without any tool.
+
+Questions: the first 1,000 of the development half of 2WikiMultiHopQA's chain questions (of 2,710) by a hash of the
+question's id, whatever their category, and all 295 of HotpotQA's; nothing is weighted. `scripts/drop_facts.py` writes down,
+before any model runs, which of each question's two facts the KB has at each level; the tables give the right answers by
+level, and by how many of the two facts the KB still has. A family fact that is deleted but still stated from the other side
+("father" for "child") counts as there, as it does in the question file.
+
+    bash drop.sh                               # a small try, then both models, the judge and the tables: runs_drop/report.md
+    MODELS=Qwen/Qwen3-14B bash drop.sh         # one model first; the same command without MODELS adds the other
+    LEVELS="0 60" bash drop.sh                 # the two ends only; N=300: fewer questions of 2wiki; BENCHES=2wiki: one benchmark
+    REPORT_ONLY=1 bash drop.sh                 # the tables again
+    N=2710 bash drop.sh                        # later, all of 2wiki's development half: the questions that were run stay
+    MOCK_LLM=1 N=60 N_HOTPOT=40 bash drop.sh   # the pipeline on a CPU, with a scripted agent
 
 ## Sources
 
@@ -91,6 +190,7 @@ CPU check without a model: `MOCK_LLM=1` (a scripted agent and a hashing index; i
   (`scripts/make_ids.py`).
 - HotpotQA: Yang et al., EMNLP 2018 (CC BY-SA 4.0); copy `hotpotqa/hotpot_qa`. R4C: Inoue et al., ACL 2020 (CC0),
   `naoya-i/r4c`; `resources/hotpot_chains.json.gz` holds the ids of the questions taken from it and the two facts of each.
+- MuSiQue: Trivedi et al., TACL 2022 (CC BY 4.0); copy `bdsaglam/musique`, the answerable development set.
 - Cognition on Graph and ToG-2: `zhougengxian/CoG` (Apache-2.0), commit 2c6337be. Encoder: `BAAI/bge-m3` (MIT). Sentences:
   `blingfire` (MIT).
 - Wikipedia 2018 and its E5 index: `PeterJinGo/wiki-18-corpus`, `PeterJinGo/wiki-18-e5-index` (Search-R1).

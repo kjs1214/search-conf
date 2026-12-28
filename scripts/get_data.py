@@ -30,7 +30,13 @@ HOTPOT = [
     ("hotpotqa/hotpot_qa", "1908d6afbbead072334abe2965f91bd2709910ab", "distractor/validation-00000-of-00001.parquet",
      "c20b638ca82b21d04fe12e14ff417ad05153d4d215a65de54497fca4e972f7c6"),
 ]
-SETS = {"kb": KB, "2wiki": TWOWIKI, "hotpot": HOTPOT}
+MUSIQUE = [
+    # MuSiQue-Ans (Trivedi et al., TACL 2022): questions of 2 to 4 hops, each with its single-hop questions and paragraphs
+    ("bdsaglam/musique", "22873a405dd809893b22ada0b499299fb612d2df", "musique_ans_v1.0_dev.jsonl",
+     "15fa63794d18a94ce12411aca6e2327e65b6e83b0b1490efab3f1962e48abf3b"),
+]
+# lost.sh reads the development questions only
+SETS = {"kb": KB, "2wiki": TWOWIKI, "hotpot": HOTPOT, "2wiki_dev": TWOWIKI[:1], "hotpot_dev": HOTPOT[2:], "musique": MUSIQUE}
 
 
 def sha(path):

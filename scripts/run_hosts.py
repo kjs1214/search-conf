@@ -18,7 +18,7 @@ from gaps import hosts, prompts  # noqa: E402
 from gaps.corpus import JsonlCorpus  # noqa: E402
 from gaps.dense import RemoteDenseSearch  # noqa: E402
 from gaps.io import append, read_jsonl, sample  # noqa: E402
-from gaps.kg import KG  # noqa: E402
+from gaps.kg import KG, Thin  # noqa: E402
 
 
 def main():
@@ -38,13 +38,16 @@ def main():
     sha = hashlib.sha256(open(os.path.join(a.data, "questions.jsonl"), "rb").read()).hexdigest()[:16]
     if (cfg["model"], cfg["corpus"], cfg["questions"], cfg["prompts"]) != (a.model, "own", sha, prompts.VERSION):
         sys.exit(f"[hosts] {a.out} was made with other settings: {cfg}")
-    qs = sample(read_jsonl(os.path.join(a.data, "questions.jsonl")), cfg["split"], cfg["n"], cfg["seed"])
+    qs = sample(read_jsonl(os.path.join(a.data, "questions.jsonl")), cfg["split"], cfg["n"], cfg["seed"], cfg.get("flat", False))
     path = os.path.join(a.out, "episodes.jsonl")
     done = {(r["qid"], r["cond"]) for r in read_jsonl(path)}
     jobs = {c: [q for q in qs if (q["qid"], c) not in done and (q["added"] or not hosts.CONDITIONS[c][1])] for c in a.conds.split(",")}
     if a.is_complete:
         raise SystemExit(3 if any(jobs.values()) else 0)
     kg = KG(os.path.join(a.data, "kg"))
+    if cfg.get("drop"):                                  # drop.sh: the same KB as the other conditions of this folder
+        kg = Thin(kg, cfg["drop"] / 100, cfg["drop_seed"])
+        print(f"[hosts] the KB without {cfg['drop']}% of its facts: {kg.deleted:,} deleted, {len(kg.fact_rel):,} left", flush=True)
     docs = JsonlCorpus(json.load(open(os.path.join(a.data, "corpus.own.json")))["corpus"])
     t0 = time.time()
     kb, pages = hosts.HostKB(kg), hosts.Pages(docs, RemoteDenseSearch(docs, a.retriever), kg)

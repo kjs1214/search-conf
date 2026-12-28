@@ -13,8 +13,19 @@ s0b  passages only, asked with the tool of 2b: find takes the entity and the fac
 2bf  2b on the same questions with the missing facts put into the KB: what is left to win over 2b
 
 VERSION names the texts of the conditions; a condition that joins later (2b, 2bf, s0b) leaves the others as they were.
+
+The test with false pages (false.sh) uses two conditions of its own, on text only:
+free   the agent of s0: a search box that takes any query
+named  the agent of s0b: a search box that takes an entity and the fact that is needed about it
+They are s0 and s0b without the word "Wikipedia": nothing is said about where the passages come from, neither that they can
+be trusted nor that they cannot. _check and _warn add one sentence (ONE_LINE); they are not run unless asked for.
+
+The test with passages taken away (lost.sh) uses free, and free_fallback: free with one more sentence that allows the agent
+to use what it knows when the passages do not have a fact. LOST_VERSION names these texts.
 """
 VERSION = "g1"
+FALSE_VERSION = "f1"
+LOST_VERSION = "l1"
 CONDITIONS = {
     "s0": dict(kb=False, back=False, filled=False, both=False),
     "s0b": dict(kb=False, back=True, filled=False, both=True),
@@ -24,6 +35,12 @@ CONDITIONS = {
     "2f": dict(kb=True, back=False, filled=True, both=False),
     "2bf": dict(kb=True, back=True, filled=True, both=True),
 }
+FALSE_CONDITIONS = ("free", "named", "free_check", "free_warn", "named_check", "named_warn", "free_fallback", "named_fallback")
+CONDITIONS.update({c: dict(CONDITIONS["s0" if c.startswith("free") else "s0b"], plain=True) for c in FALSE_CONDITIONS})
+ONE_LINE = {"check": " Before you answer, check your answer once more against the passages.",
+            "warn": " Some passages may contain false statements: before you answer, check every fact you use in a second passage.",
+            "fallback": " If the passages do not give a fact you need, use what you know yourself; answer \"unknown\" only when "
+                        "you do not know it either."}
 
 SEARCH_DOC = ("search: search Wikipedia passages; returns the top {k} passages with ids like P123 (long passages are "
               'cut). args: {{"query": "<text>"}}')
@@ -57,6 +74,8 @@ FORMAT = ("Each turn, think briefly, then end your message with exactly one of t
 TRIPLES = "Triples are written as subject | relation | object. "
 ANSWER = ("The answer must be a short phrase (a name, a date or a place). If you cannot find it, answer \"unknown\".")
 
+NOT_FOUND = ('If you cannot find it, answer "unknown".', 'If you cannot find it and do not know it either, answer "unknown".')
+
 FORMAT_ERROR = ("Format error: end your message with exactly one <action>{...}</action> or <answer>...</answer>.")
 NO_BUDGET = "Tool budget exhausted. Reply with <answer>...</answer> only."
 CLOSED_BOOK = ("Answer the question with a short phrase only (a name, a date or a place). If unsure, give your best "
@@ -68,8 +87,21 @@ def tools(cond: str) -> list[str]:
     return ["find", "read"] if c["both"] else (["kb_lookup"] if c["kb"] else []) + ["search", "read"]
 
 
+def plain(text: str) -> str:
+    """The same text without a word about where the passages come from."""
+    for a, b in (("a corpus of Wikipedia passages", "a collection of passages"), ("search Wikipedia passages", "search the passages"),
+                 ("Wikipedia passages", "passages")):
+        text = text.replace(a, b)
+    return text
+
+
 def system(cond: str, topk: int) -> str:
     c = CONDITIONS[cond]
+    if c.get("plain"):
+        base, _, line = cond.partition("_")
+        rule = FIND_TEXT_RULE if c["both"] else TEXT_RULE
+        text = plain(system("s0b" if base == "named" else "s0", topk)).replace(rule, rule + ONE_LINE.get(line, ""))
+        return text.replace(*NOT_FOUND) if line == "fallback" else text          # the last line must not take the sentence back
     docs = {"kb_lookup": LOOKUP_DOC, "search": SEARCH_DOC.format(k=topk), "read": READ_DOC,
             "find": (FIND_DOC if c["kb"] else FIND_TEXT_DOC).format(k=topk)}
     return "\n\n".join([
