@@ -217,6 +217,10 @@ def main():
         assert prompts.system("2bf", 3) == prompts.system("2b", 3), "2bf differs from 2b in the KB only"
         assert prompts.VERSION != "g1" or hashlib.sha256(prompts.system("s0b", 3).encode()).hexdigest()[:16] == "3a1a07fa4617b6bd"
         assert "KB" not in prompts.system("s0b", 3) and "triple" not in prompts.system("s0b", 3) and prompts.tools("s0b") == ["find", "read"]
+        bare = prompts.system("2n", 3)               # 2 without its rule, and nothing else changed
+        assert prompts.tools("2n") == prompts.tools("2") and prompts.KB_RULE not in bare and "incomplete" not in bare
+        assert bare.replace("\n\nEach turn", "\n\n" + prompts.KB_RULE + "\n\nEach turn", 1) == prompts.system("2", 3)
+        assert prompts.VERSION != "g1" or hashlib.sha256(bare.encode()).hexdigest()[:16] == "0a290cd25db2c02f"
         assert parse_turn('<action>{"tool": "search", "args": {"query": "a"}}') == \
             ("action", '{"tool": "search", "args": {"query": "a"}}', True)
         assert parse_turn("x")[0] == "none" and parse_turn("<think><answer>a</answer></think><answer>b</answer>")[1] == "b"

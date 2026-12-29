@@ -4,6 +4,8 @@ s0   passages only: search, read
 s0b  passages only, asked with the tool of 2b: find takes the entity and the fact, and shows only the passages. What 2b
      gains over s0b comes from the KB; what s0b gains over s0 comes from the form of the tool
 2    KB and passages: kb_lookup, search, read; "the KB may be incomplete, look it up first"
+2n   2 without its rule: the same tools and the same answer format, and no word on which source to use first, on what to
+     do when the KB lacks a fact, or on trying again. The model as it is, with the tools in its hands
 2r   2 and one more sentence: after a passage gives a missing fact, go back to the KB
 2f   2 on the same questions with the missing facts put into the KB. Prompt, tools and budget are those of 2, so
      2f - 2 is what the gaps cost the same agent on the same questions
@@ -12,7 +14,7 @@ s0b  passages only, asked with the tool of 2b: find takes the entity and the fac
      2609.12791) and Co-E (arXiv 2607.23278) do; nothing of their planning, memory or tree search
 2bf  2b on the same questions with the missing facts put into the KB: what is left to win over 2b
 
-VERSION names the texts of the conditions; a condition that joins later (2b, 2bf, s0b) leaves the others as they were.
+VERSION names the texts of the conditions; a condition that joins later (2b, 2bf, s0b, 2n) leaves the others as they were.
 
 The test with false pages (false.sh) uses two conditions of its own, on text only:
 free   the agent of s0: a search box that takes any query
@@ -30,6 +32,7 @@ CONDITIONS = {
     "s0": dict(kb=False, back=False, filled=False, both=False),
     "s0b": dict(kb=False, back=True, filled=False, both=True),
     "2": dict(kb=True, back=False, filled=False, both=False),
+    "2n": dict(kb=True, back=False, filled=False, both=False, rule=False),
     "2r": dict(kb=True, back=True, filled=False, both=False),
     "2b": dict(kb=True, back=True, filled=False, both=True),
     "2f": dict(kb=True, back=False, filled=True, both=False),
@@ -104,12 +107,13 @@ def system(cond: str, topk: int) -> str:
         return text.replace(*NOT_FOUND) if line == "fallback" else text          # the last line must not take the sentence back
     docs = {"kb_lookup": LOOKUP_DOC, "search": SEARCH_DOC.format(k=topk), "read": READ_DOC,
             "find": (FIND_DOC if c["kb"] else FIND_TEXT_DOC).format(k=topk)}
-    return "\n\n".join([
+    parts = [
         KB_INTRO if c["kb"] else TEXT_INTRO,
         "Tools:\n" + "\n".join("- " + docs[t] for t in tools(cond)),
         (BOTH_RULE if c["kb"] else FIND_TEXT_RULE) if c["both"] else
         (KB_RULE + (BACK if c["back"] else "")) if c["kb"] else TEXT_RULE,
-        FORMAT + (TRIPLES if c["kb"] else "") + ANSWER])
+        FORMAT + (TRIPLES if c["kb"] else "") + ANSWER]
+    return "\n\n".join(parts if c.get("rule", True) else parts[:2] + parts[3:])          # 2n: without the rule
 
 
 JUDGE_SYSTEM = "You grade short answers to factual questions. Reply with one word: yes or no."

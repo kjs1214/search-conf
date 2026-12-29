@@ -182,6 +182,13 @@ level, and by how many of the two facts the KB still has. A family fact that is 
     N=2710 bash drop.sh                        # later, all of 2wiki's development half: the questions that were run stay
     MOCK_LLM=1 N=60 N_HOTPOT=40 bash drop.sh   # the pipeline on a CPU, with a scripted agent
 
+Models of several sizes, the agents alone: `METHODS=none` leaves the two published methods out, and `AGENTS=2n,2,2b` adds
+`2n`, which is `2` without its rule: the same three tools and the same answer format, and no word on which source to look
+at first or on what to do when the KB lacks a fact. It is the model as it is with the tools in its hands; `2n`, `2` and `2b`
+then differ only in what the agent is told and in the form of its tool.
+
+    METHODS=none AGENTS=2n,2,2b MODELS="Qwen/Qwen3-4B Qwen/Qwen3-8B Qwen/Qwen3-14B Qwen/Qwen3-32B" bash drop.sh
+
 ## Sources
 
 - Wikidata5M: Wang et al., KEPLER, TACL 2021; copy `intfloat/wikidata5m`.

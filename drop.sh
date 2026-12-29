@@ -6,6 +6,8 @@
 # REPORT_ONLY=1 bash drop.sh           the tables again
 # LEVELS="0 60" bash drop.sh           other shares (0: the KB as it is). N=300 bash drop.sh: fewer questions of 2wiki
 # MODELS="Qwen/Qwen3-14B" bash drop.sh one model; BENCHES=2wiki bash drop.sh: one benchmark
+# METHODS=none AGENTS=2n,2,2b bash drop.sh    the agents alone, without the two published methods; 2n is 2 without its rule
+#                                           (the model with the tools and no word on how to use them)
 set -uo pipefail
 cd "$(dirname "$0")"
 export MODELS=${MODELS:-"Qwen/Qwen3-14B Qwen/Qwen3-32B"}
@@ -22,7 +24,7 @@ FOLDER=${DROP_DIR:-$ROOT/runs_drop}
 DROP_SEED=${DROP_SEED:-1}
 AGENTS=${AGENTS:-2,2b}                # at every level
 PLAIN=${PLAIN:-s0b}                   # without the KB: once
-METHODS=${METHODS:-cog,tog2}
+METHODS=${METHODS:-cog,tog2}           # none: the agents alone
 declare -A DATA=([hotpot]=data_hotpot [2wiki]=data) PORTS=([hotpot]=8110 [2wiki]=8100) SIZE=([hotpot]=${N_HOTPOT:-100000} [2wiki]=$N_2WIKI)
 T0=$SECONDS; FAIL=0
 step () { echo; echo "######## $1  ($(date '+%m-%d %H:%M'), $(( (SECONDS - T0) / 60 )) min)"; }
@@ -48,6 +50,7 @@ agents () {       # folder, model, benchmark, level, then options
     --drop-seed "$DROP_SEED" ${more[@]+"${more[@]}"} "${@:5}"
 }
 methods () {      # folder, model, benchmark, level, then options
+  [ "$METHODS" = none ] && return 0
   # (a fixed hash seed: their code goes through sets, whose order would change from run to run)
   PYTHONHASHSEED=0 "$PY" scripts/run_hosts.py --data "${DATA[$3]}" --retriever "http://localhost:${PORTS[$3]}" --code "$HOSTS_DIR" \
     --model "$2" --out "$(dir_of "$1" "$3" "$4" "$2")" --base-url "http://localhost:$PORT/v1" --conds "$METHODS" \
@@ -59,7 +62,8 @@ judge () {        # folder, judge, benchmark, model, then options
 }
 report () {       # folder, then options
   local b args=(); for b in $BENCHES; do args+=("$b=${DATA[$b]}:$1/$b"); done
-  "$PY" scripts/drop_report.py --bench "${args[@]}" --conds "$METHODS,$AGENTS" --plain "$PLAIN" "${@:2}"
+  local conds=$AGENTS; [ "$METHODS" = none ] || conds=$METHODS,$AGENTS
+  "$PY" scripts/drop_report.py --bench "${args[@]}" --conds "$conds" --plain "$PLAIN" "${@:2}"
 }
 if [ -n "${REPORT_ONLY:-}" ]; then report "$FOLDER" --models $(names $MODELS) --out "$FOLDER/report.md"; exit; fi
 
@@ -73,7 +77,7 @@ for b in $BENCHES; do
     || { tail -n 40 "$LOG_DIR/drop_data_$b.log"; stop "the data or the search of $b (above: the last lines of its log)"; }
   grep -E "^\[(search|run)\]" "$LOG_DIR/drop_data_$b.log" | tail -n 3
 done
-"$PY" scripts/get_hosts.py --out "$HOSTS_DIR" || stop "the code of the published methods"
+[ "$METHODS" = none ] || "$PY" scripts/get_hosts.py --out "$HOSTS_DIR" || stop "the code of the published methods"
 
 one_model () {    # folder, model: every level and benchmark, the agents before the methods
   local f=$1 m=$2 b l

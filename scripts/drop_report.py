@@ -20,7 +20,8 @@ sys.path[:0] = [os.path.dirname(os.path.abspath(__file__)), os.path.join(os.path
 from gaps.io import read_jsonl  # noqa: E402
 from report import BENCH, ci, fmt, table  # noqa: E402
 
-NAMES = {"cog": "Cognition on Graph", "tog2": "ToG-2", "2": "agent, the KB first (2)", "2r": "agent, back to the KB (2r)",
+NAMES = {"cog": "Cognition on Graph", "tog2": "ToG-2", "2n": "agent, the tools and no rule (2n)",
+         "2": "agent, the KB first (2)", "2r": "agent, back to the KB (2r)",
          "2b": "agent, KB and passages in every step (2b)", "s0": "agent, passages only (s0)",
          "s0b": "agent, passages only (s0b)", "cb": "no tools"}
 HAS = {2: "both", 1: "one", 0: "none"}
