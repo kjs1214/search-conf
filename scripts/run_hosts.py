@@ -18,7 +18,7 @@ from gaps import hosts, prompts  # noqa: E402
 from gaps.corpus import JsonlCorpus  # noqa: E402
 from gaps.dense import RemoteDenseSearch  # noqa: E402
 from gaps.io import append, read_jsonl, sample  # noqa: E402
-from gaps.kg import KG, Thin  # noqa: E402
+from gaps.kg import KG, Thin, Wrong  # noqa: E402
 
 
 def main():
@@ -48,6 +48,9 @@ def main():
     if cfg.get("drop"):                                  # drop.sh: the same KB as the other conditions of this folder
         kg = Thin(kg, cfg["drop"] / 100, cfg["drop_seed"])
         print(f"[hosts] the KB without {cfg['drop']}% of its facts: {kg.deleted:,} deleted, {len(kg.fact_rel):,} left", flush=True)
+    if cfg.get("wrong"):                                 # wrong.sh: the same wrong facts as the other conditions of this folder
+        kg = Wrong(kg, cfg["wrong"] / 100, cfg["wrong_seed"])
+        print(f"[hosts] the KB with {cfg['wrong']}% of its facts stated wrongly: {kg.wrong:,} of {len(kg.fact_rel):,}", flush=True)
     docs = JsonlCorpus(json.load(open(os.path.join(a.data, "corpus.own.json")))["corpus"])
     t0 = time.time()
     kb, pages = hosts.HostKB(kg), hosts.Pages(docs, RemoteDenseSearch(docs, a.retriever), kg)

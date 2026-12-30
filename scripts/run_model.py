@@ -3,6 +3,7 @@
 python scripts/run_model.py --data data --retriever http://localhost:8100 --model Qwen/Qwen3-14B --out runs/qwen3-14b
 Questions: of the --split half, per category the first --n in an order given by --seed. Nothing is filtered.
 --flat: the first --n of the half whatever their category. --drop P: the KB without P % of its facts (drop.sh).
+--wrong P: the KB with P % of its facts stated wrongly (wrong.sh).
 --corpus: which passages are searched, "own" (the benchmark's paragraphs) or "wiki18" (all of Wikipedia, 2018); everything
 else is the same. episodes.jsonl: one record per question and condition, with the whole conversation. closed.jsonl: the
 model's answer without any tool (once, with "own"). run.json: the settings; records made with other settings are not mixed.
@@ -22,7 +23,7 @@ from gaps.agent import Episode  # noqa: E402
 from gaps.corpus import JsonlCorpus  # noqa: E402
 from gaps.dense import RemoteDenseSearch  # noqa: E402
 from gaps.io import append, read_jsonl, sample  # noqa: E402
-from gaps.kg import KG, Thin, View  # noqa: E402
+from gaps.kg import KG, Thin, View, Wrong  # noqa: E402
 from gaps.llm import LLM  # noqa: E402
 from gaps.text import is_unknown, same_answer_by_rule  # noqa: E402
 
@@ -44,14 +45,20 @@ def main():
     ap.add_argument("--flat", action="store_true", help="the first --n questions of the split, whatever their category")
     ap.add_argument("--drop", type=int, default=0, help="%% of the KB's facts that are deleted (drop.sh)")
     ap.add_argument("--drop-seed", type=int, default=1)
+    ap.add_argument("--wrong", type=int, default=0, help="%% of the KB's facts that are stated wrongly (wrong.sh)")
+    ap.add_argument("--wrong-seed", type=int, default=1)
     ap.add_argument("--no-closed", action="store_true", help="without the answers the model gives with no tool")
     a = ap.parse_args()
+    if a.drop and a.wrong:
+        sys.exit("[run] --drop and --wrong together: not made yet")
     os.makedirs(a.out, exist_ok=True)
     sha = hashlib.sha256(open(os.path.join(a.data, "questions.jsonl"), "rb").read()).hexdigest()[:16]
     cfg = {"model": a.model, "prompts": prompts.VERSION, "split": a.split, "seed": a.seed, "n": a.n, "topk": a.topk,
            "budget": a.budget, "questions": sha, "corpus": a.corpus}
     if a.flat or a.drop:                                 # only the runs of drop.sh have these
         cfg.update(flat=a.flat, drop=a.drop, drop_seed=a.drop_seed)
+    if a.wrong:                                          # only the runs of wrong.sh at a level above 0 have these
+        cfg.update(wrong=a.wrong, wrong_seed=a.wrong_seed)
     meta = os.path.join(a.out, "run.json")
     old = {"corpus": "own", **json.load(open(meta))} if os.path.exists(meta) else None
     if old and old != cfg and a.flat and {**old, "n": a.n} == cfg and old["n"] < a.n:
@@ -78,6 +85,9 @@ def main():
     if a.drop:
         kg = Thin(kg, a.drop / 100, a.drop_seed)
         print(f"[run] the KB without {a.drop}% of its facts: {kg.deleted:,} deleted, {len(kg.fact_rel):,} left", flush=True)
+    if a.wrong:
+        kg = Wrong(kg, a.wrong / 100, a.wrong_seed)
+        print(f"[run] the KB with {a.wrong}% of its facts stated wrongly: {kg.wrong:,} of {len(kg.fact_rel):,}", flush=True)
     corpus = json.load(open(os.path.join(a.data, f"corpus.{a.corpus}.json")))["corpus"]
     search = RemoteDenseSearch(JsonlCorpus(corpus), a.retriever)
     llm = LLM(a.model, a.base_url)

@@ -18,7 +18,7 @@ from gaps import false, hosts, prompts  # noqa: E402
 from gaps.agent import Episode, facts_of, parse_action, parse_turn, states  # noqa: E402
 from gaps.dense import DenseSearch, HashEncoder  # noqa: E402
 from gaps.io import sample  # noqa: E402
-from gaps.kg import KG, Thin, View  # noqa: E402
+from gaps.kg import KG, Thin, View, Wrong  # noqa: E402
 from gaps.text import em_f1  # noqa: E402
 from build_hotpot import shown  # noqa: E402
 
@@ -30,7 +30,14 @@ RELS = ["P57\tdirector\tdirected by", "P31\tinstance of", "P40\tchild\tkid", "P2
         "P3373\tsibling", "P19\tplace of birth"]
 
 
-def toy(d):
+HASHES_W = ["4fba021e121859ca", "8aa2f0fa84dab735", "6ae8016368b06038"]      # the texts of 2w, 2bw and s0n (version g1)
+# a second KB for wrong.sh: four films with their directors, the directors' places of birth, two fathers and one child
+NAMES2 = [(f"Q{k + i}", [f"{name} {i}"], 0) for k, name in ((10, "Film"), (20, "Dir"), (30, "City"), (40, "Par")) for i in (1, 2, 3, 4)][:14]
+FACTS2 = [(f"Q1{i}", "P57", f"Q2{i}") for i in (1, 2, 3, 4)] + [(f"Q2{i}", "P19", f"Q3{i}") for i in (1, 2, 3, 4)] + \
+         [("Q21", "P22", "Q41"), ("Q22", "P22", "Q42"), ("Q41", "P40", "Q21")]
+
+
+def toy(d, NAMES=NAMES, FACTS=FACTS):
     def tar(name, files):
         with tarfile.open(os.path.join(d, name), "w:gz") as t:
             for n, lines in files.items():
@@ -161,6 +168,168 @@ def false_pages(q):
                                         (rec(unknown=True), {}), (rec(), {}))] == ["right", "false", "false", "right", "unknown", "other"]
 
 
+def wrong_facts(d):
+    """wrong.sh: the KB with a share of its facts stated wrongly, what is written down about a question's two facts, and how
+    the report reads a record."""
+    import types
+    import wrong_facts as W
+    import wrong_report as R
+    os.makedirs(os.path.join(d, "w"))
+    kg, n = toy(os.path.join(d, "w"), NAMES2, FACTS2), len(NAMES2)
+    row = {q: kg.row(q) for q, *_ in NAMES2}
+    asis, all_ = Wrong(kg, 0.0), Wrong(kg, 1.0)
+    assert asis.wrong == 0 and all(asis.facts(r) == kg.facts(r) for r in range(n)), "0 %: the KB as it is"
+    moved = all_.fact_obj != kg.fact_obj
+    assert all_.wrong == int(moved.sum()) and (all_.fact_rel == kg.fact_rel).all() and (all_.fact_off == kg.fact_off).all()
+    for i in np.flatnonzero(moved):                  # the object of another fact with the same relation
+        assert int(all_.fact_obj[i]) in set(kg.fact_obj[kg.fact_rel == kg.fact_rel[i]].tolist()) - {int(kg.fact_obj[i])}
+    rel = lambda r: kg.fact_rel == kg.rel_code[r]
+    assert moved[rel("director")].all() and moved[rel("father")].all() and not moved[rel("child")].any(), "one fact of a relation: it stays"
+    before, sizes = np.zeros(len(moved), bool), []
+    for share in (0.2, 0.4, 0.6, 0.8, 1.0):
+        w = Wrong(kg, share)
+        hit = w.fact_obj != kg.fact_obj
+        assert (w.fact_obj[hit] == all_.fact_obj[hit]).all() and not (before & ~hit).any(), "wrong at 20 % is wrong in the same way at 40 %"
+        before = hit
+        sizes.append(int(hit.sum()))
+        assert w.wrong == sizes[-1]
+    assert sizes[-1] == all_.wrong and len(set(sizes)) > 2, sizes
+    assert not (Wrong(kg, 0.6, seed=2).fact_obj == Wrong(kg, 0.6).fact_obj).all(), "another seed, other facts"
+    # a family fact moves on both sides: Dir 1's father is now Par 2, whose entry names Dir 1; Par 1 still states its child
+    d1, p1, p2 = row["Q21"], row["Q41"], row["Q42"]
+    assert ("Dir 1", "father", "Par 2") in all_.facts(d1) and ("Dir 1", "father", "Par 2") in all_.facts(p2)
+    assert ("Dir 1", "father", "Par 1") not in all_.facts(d1) and ("Par 1", "child", "Dir 1") in all_.facts(d1)
+    assert all_.has(d1, "father", p2) and all_.has(d1, "father", p1) and not all_.has(row["Q22"], "father", p2)
+    assert "Dir 1 | father | Par 2" in View(all_).lookup("Par 2")[0] and "Dir 1 | father | Par 2" in View(all_).lookup("Dir 1")[0]
+    ent = lambda q: {"id": q, "title": kg.title(row[q]), "label": kg.title(row[q])}
+    q = {"qid": "a", "x": ent("Q11"), "d": ent("Q21"), "y": ent("Q31"), "state": ["in", "in"], "relations": ["director", "place of birth"]}
+    assert W.has(kg, kg, q) == ("11", {}) and W.has(kg, asis, q) == ("11", {})
+    letters, w = W.has(kg, all_, q)
+    led = int(all_.fact_obj[kg.fact_off[row["Q11"]]])                      # the director the KB now names for Film 1
+    assert letters == "xx" and w["1"]["ids"] == [kg.id(led)] and w["1"]["titles"] == [kg.title(led)]
+    assert w["1"]["answers"] == [kg.title(o) for o in all_.objects(led, "place of birth")] and len(w["2"]["ids"]) == 1 and "answers" not in w["2"]
+    fam = dict(q, x=ent("Q21"), d=ent("Q41"), y=ent("Q21"), relations=["father", "child"])
+    letters, w = W.has(kg, all_, fam)                # the right father from the other side and a wrong one beside it; and Par 1's
+    assert letters == "bb" and w["1"]["titles"] == ["Par 2"] and w["2"]["titles"] == ["Dir 2"]       # entry now also names Dir 2 as a child
+    assert W.has(kg, all_, dict(q, state=["out", "in"]))[0] == "0x" and W.has(kg, all_, {"qid": "n", "passages": [0]}) == ("", {})
+    # the report: shown (the subject's entry was looked up), followed (went on from the wrong value and was not right), unseen
+    look = lambda *ids, how="exact": [{"how": how, "ids": [i]} for i in ids]
+    rec = lambda **k: {"prediction": "Nobody", "rule": False, "unknown": False, "saw": [None, None], "steps": ["kb_lookup"], **k}
+    qs = {k: {"x": {"id": "QX"}, "d": {"id": "QD"}} for k in "abcdef"}
+    ep = {("a", "2n"): rec(lookups=look("QX", "QW"), steps=["kb_lookup", "kb_lookup"]),             # went on to the wrong bridge
+          ("b", "2n"): rec(lookups=look("QX", "QD"), prediction="Bari", saw=[0, 5])        ,          # gave the wrong value, though it saw the passage
+          ("c", "2n"): rec(lookups=look("QX", "QW"), prediction="Rome", rule=True, saw=[0, 0]),      # looked, and was right in the end
+          ("d", "2n"): rec(lookups=look("QX", how="near")),                                           # the entry was not on its screen
+          ("e", "2n"): rec(lookups=look("QX")),                                                       # nothing wrong in its chain
+          ("f", "2n"): rec(lookups=look("QX"), prediction="Oslo", steps=["kb_lookup", "search"])}     # the answer the wrong bridge leads to
+    one = {"1": {"ids": ["QW"], "titles": ["Wrong One"], "answers": ["Oslo"]}}
+    facts = {"has": dict(zip("abcdef", (["11", "x1"], ["11", "1x"], ["11", "x1"], ["11", "b1"], ["11", "11"], ["11", "b1"]))),
+             "w": {"a": {"40": one}, "b": {"40": {"2": {"ids": ["QB"], "titles": ["Bari (city)"]}}}, "c": {"40": one}, "d": {"40": one}, "f": {"40": one}}}
+    b = types.SimpleNamespace(ep={("m", 40): ep}, yes={}, qids=list("abcdef"), qs=qs, facts=facts, levels=[0, 40],
+                              letters=lambda level: [facts["has"][k][[0, 40].index(level)] for k in "abcdef"])
+    rows = {x["q"]: x for x in R.chain(b, "m", 40, "2n")}
+    assert sorted(rows) == list("abcdf") and [rows[k]["shown"] for k in "abcdf"] == [True, True, True, False, True]
+    assert [rows[k]["took"] for k in "abcdf"] == [True, True, False, False, True] and [rows[k]["fact"] for k in "abcdf"] == [1, 2, 1, 1, 1]
+    assert [rows[k]["saw"] for k in "ab"] == [False, True] and rows["f"]["letter"] == "b" and rows["f"]["searched"] and not rows["a"]["searched"]
+    shown = [x for x in rows.values() if x["shown"]]
+    assert R.share(shown, lambda x: x["took"]) == (75.0, 4) and R.share(shown, lambda x: not x["saw"], lambda x: x["took"])[1] == 3
+    assert [R.word("G1", v) for v in (50, 49.9, 25, 24.9)] == ["stands", "between: not decided", "between: not decided", "folds"]
+    assert [R.word("G3", v) for v in (10, 7, 4.9)] == ["room for a layer that decides per fact", "between: not decided", "no method, analysis only"]
+    assert [R.word("G4", v) for v in (70, 66.6)] == ["the sentence is enough: no method", "the sentence is not enough"] and R.word("G2", None) == "-"
+    # the new conditions: one thing changed in each
+    warned, both, bare = (prompts.system(c, 3) for c in ("2w", "2bw", "s0n"))
+    assert warned.replace(prompts.WARN, "") == prompts.system("2", 3) != warned and prompts.tools("2w") == prompts.tools("2")
+    assert both.replace(prompts.WARN, "") == prompts.system("2b", 3) != both and prompts.tools("2bw") == prompts.tools("2b")
+    assert prompts.tools("s0n") == prompts.tools("s0") and prompts.TEXT_RULE not in bare and "KB" not in bare
+    assert bare.replace("\n\nEach turn", "\n\n" + prompts.TEXT_RULE + "\n\nEach turn", 1) == prompts.system("s0", 3)
+    assert prompts.VERSION != "g1" or [hashlib.sha256(t.encode()).hexdigest()[:16] for t in (warned, both, bare)] == HASHES_W, \
+        "the texts of 2w, 2bw or s0n have changed: records made before and after would be mixed"
+
+
+def text_worlds():
+    """text.sh: passages that are gone or state a fact wrongly, what is written down about them, and how the report reads a record."""
+    import types
+    import text_facts as F
+    import text_report as TR
+    from gaps import textworld as W
+    assert W.written("Bob Roe (director)", "May 1, 1950") == ["Bob Roe (director)", "May 1, 1950", "1 May 1950", "May 1 1950", "May 1,1950", "Bob Roe"]
+    assert W.restate("By Bob  Roe and BOB ROE; not Bob Roeder.", ["Bob Roe"], "Ann Poe") == "By Ann Poe and Ann Poe; not Bob Roeder."
+    assert W.restate("He died on 1 May 1950.", W.written("May 1, 1950"), "3 March 1911") == "He died on 3 March 1911."
+    assert 0 <= W.unit("a", 1) < 1 and W.unit("a", 1) == W.unit("a", 1) != W.unit("a", 2)
+
+    class Base:                                      # twenty titles with two passages each, always found in the same order
+        MAX_N = 64
+
+        def __init__(self):
+            self.docs = [{"id": i, "title": f"T{i // 2}", "text": f"text {i}"} for i in range(40)]
+
+        def top_ids(self, query, n):
+            return list(range(40))[:n]
+
+        def search(self, query, k=3, exclude=frozenset()):
+            return [self.docs[i] for i in range(40) if i not in exclude][:k]
+    gone = {share: [i for i in range(40) if W.lost_number(f"T{i // 2}", 1) < share] for share in (0.2, 0.5, 1.0)}
+    assert [d["id"] for d in W.Lost(Base(), 0.5).search("q", 3)] == [i for i in range(40) if i not in gone[0.5]][:3]
+    assert all((i in gone[0.5]) == ((i ^ 1) in gone[0.5]) for i in range(40)), "a title goes with all its passages"
+    assert set(gone[0.2]) <= set(gone[0.5]) and 0 < len(gone[0.5]) < 40 and len(gone[1.0]) == 40, "what is gone stays gone"
+    assert [d["id"] for d in W.Lost(Base(), 0.0).search("q", 3)] == [0, 1, 2] and W.Lost(Base(), 0.5).search(" ", 3) == []
+    assert W.Lost(Base(), 1.0).search("q", 3) == [], "nothing left: an empty result, no endless search"
+    plan = {"1": {"title": "T1", "names": ["Bob Roe"], "new": "Ann Poe", "u": 0.3, "ok": True},
+            "2": {"title": "T2", "names": ["Rome"], "new": "Oslo", "u": 0.7, "ok": True}}
+    assert W.swaps(plan, 0.2) == {} and list(W.swaps(plan, 0.4)) == ["t1"] and len(W.swaps(plan, 0.8)) == 2
+    assert W.swaps({"1": dict(plan["1"], ok=False)}, 0.9) == {}, "a fact that cannot be stated wrongly stays"
+    base = Base()
+    base.docs[2]["text"], base.docs[3]["text"] = "A film by Bob Roe.", "Bob Roe made it."
+    s = W.Stated(base, W.swaps(plan, 0.4))
+    assert [d["text"] for d in s.search("q", 4)] == ["text 0", "text 1", "A film by Ann Poe.", "Ann Poe made it."], "every passage of the title"
+    assert s.docs[2]["text"] == "A film by Ann Poe." and s.docs[4]["text"] == "text 4" and base.docs[2]["text"] == "A film by Bob Roe."
+    assert W.Stated(base, {}).docs is base.docs and W.Stated(base, {}).search("q", 2) == base.search("q", 2)
+    # the plan: the value of another question with the same relations, and only where the passage then shows it and not the right one
+    docs = [{"id": 0, "title": "Film A", "text": "Film A was directed by Bob Roe."}, {"id": 1, "title": "Bob Roe", "text": "Bob Roe was born in Rome."},
+            {"id": 2, "title": "Film B", "text": "Film B was directed by Ann Poe."}, {"id": 3, "title": "Ann Poe", "text": "Ann Poe was born in Oslo."},
+            {"id": 4, "title": "Film C", "text": "Film C is long."}, {"id": 5, "title": "Cy Doe", "text": "Cy Doe was born in Rome, in Rome's old town."}]
+    ent = lambda n, i: {"title": n, "label": n, "id": i}
+    qa, qb, qc = ({"qid": k, "x": ent(x, f"Q{i}"), "d": ent(d, f"Q{i + 1}"), "y": {"label": y, "id": None}, "relations": ["director", "place of birth"],
+                   "passages": ps, "answer": y, "golds": [y], "state": st}
+                  for k, x, d, y, ps, st, i in (("a", "Film A", "Bob Roe", "Rome", [0, 1], ["in", "in"], 10), ("b", "Film B", "Ann Poe", "Oslo", [2, 3], ["in", "out"], 20),
+                                                ("c", "Film C", "Cy Doe", "Rome", [4, 5], ["out", "in"], 30)))
+    pool = F.Pool([qa, qb, qc])
+    pa, pc = F.plan_of(qa, pool, docs, 1), F.plan_of(qc, pool, docs, 1)
+    assert pa["1"]["ok"] and pa["1"]["new"] in ("Ann Poe", "Cy Doe") and pa["1"]["leads"] in (["Oslo"], ["Rome"]) and pa["1"]["first"]
+    assert pa["2"]["ok"] and pa["2"]["new"] == "Oslo" and pa["2"]["names"] == ["Rome"], "another answer, never the question's own"
+    assert not pc["1"]["there"] and not pc["1"]["ok"] and pc["2"]["new"] == "Oslo", "a passage that never showed the value stays as it is"
+    assert W.restate(docs[5]["text"], pc["2"]["names"], "Oslo") == "Cy Doe was born in Oslo, in Oslo's old town."
+    assert [F.letters(pa, v, 1) for v in (0, 100, 200, 299)] == ["11", "11", "11", "xx"] and F.letters(pc, 299, 1) == "0x"
+    at = 100 + int(100 * W.lost_number("Bob Roe", 1))                         # the last level at which the title is still there
+    assert F.letters(pa, at, 1)[1] == "1" and F.letters(pa, at + 1, 1)[1] == "0", "gone from the level above its number on"
+    assert F.letters(pa, 200 + int(100 * pa["2"]["u"]), 1)[1] == "1" and F.letters(pa, 201 + int(100 * pa["2"]["u"]), 1)[1] == "x"
+    # the report: on screen, followed, and whether the KB's entry of the fact's subject was shown too
+    plan = {"a": {"1": dict(pa["1"], new="Ann Poe", id="Q21", leads=["Oslo"]), "2": pa["2"]}, "b": {"1": pa["1"], "2": dict(pa["2"], new="Bari")}}
+    said = lambda *obs: [{"role": "system", "content": "s"}, {"role": "user", "content": "Question: q"},
+                         *({"role": "user", "content": "Observation:\n" + o} for o in obs)]
+    rec = lambda **k: {"prediction": "Nobody", "rule": False, "unknown": False, "steps": ["search"], "queries": [], "lookups": [], **k}
+    ep = {("a", "2b"): rec(messages=said("KB:\nFilm A | director | Bob Roe\n\nPassages:\n[P0] Film A. Film A was directed by Ann Poe."),
+                           lookups=[{"how": "exact", "ids": ["Q10"]}], queries=["film a director", "ann poe place of birth"]),
+          ("b", "2b"): rec(messages=said("[P3] Ann Poe. Ann Poe was born in Bari."), prediction="Bari"),
+          ("a", "s0n"): rec(messages=said("[P9] Other. Nothing here."), prediction="Rome", rule=True)}
+    letters = {"a": ["11", "x1"], "b": ["11", "1x"]}
+    b = types.SimpleNamespace(ep={("m", 240): ep}, yes={}, qids=["a", "b"], plan=plan, qs={"a": qa, "b": qb}, levels=[0, 240],
+                              letters=lambda level: [letters[k][[0, 240].index(level)] for k in "ab"],
+                              in_kb=lambda q: [s == "in" for s in {"a": qa, "b": qb}[q]["state"]])
+    rows = {x["q"]: x for x in TR.chain(b, "m", 240, "2b")}
+    assert rows["a"]["on"] and rows["a"]["kb"] and rows["a"]["kb_shown"] and rows["a"]["took"] and rows["a"]["fact"] == 1, "it searched for the wrong bridge"
+    assert rows["b"]["on"] and not rows["b"]["kb"] and not rows["b"]["kb_shown"] and rows["b"]["took"] and rows["b"]["fact"] == 2
+    plain = TR.chain(b, "m", 240, "s0n")
+    assert len(plain) == 1 and not plain[0]["on"] and plain[0]["right"] and not plain[0]["took"], "it never saw the wrong passage"
+    g = lambda p, k, t=None, w=None, best=None: {"plain": (-p, 0, 0), "kbfirst": (-k, 0, 0), "text": t, "kbw": w, "best": best}
+    assert [TR.word("T1", g(p, k)) for p, k in ((10, 4.9), (30, 10), (4, 0), (12, 7))] == ["stands", "folds", "folds", "between: not decided"]
+    assert [TR.word("T2", g(0, 0, t, w)) for t, w in ((10, 30), (40, 20), (25, 20), (30, 45), (None, 20))] == \
+        ["the KB is followed more", "the passages are followed more", "no clear preference", "between: not decided", "-"]
+    assert [TR.word("T3", g(0, 0, best=x))[:8] for x in (10, 4.9, 7, None)] == ["no fixed", "a fixed ", "between:", "-"]
+    assert [TR.label(v) for v in (0, 140, 240)] == ["as they are", "gone 40 %", "wrong 40 %"]
+    assert [TR.Bench.dir(None, v) for v in (0, 120, 240)] == ["p00", "l20", "t40"]
+
+
 def act(tool, **args):
     return "I do this. <action>" + json.dumps({"tool": tool, "args": args}) + "</action>"
 
@@ -221,6 +390,12 @@ def main():
         assert prompts.tools("2n") == prompts.tools("2") and prompts.KB_RULE not in bare and "incomplete" not in bare
         assert bare.replace("\n\nEach turn", "\n\n" + prompts.KB_RULE + "\n\nEach turn", 1) == prompts.system("2", 3)
         assert prompts.VERSION != "g1" or hashlib.sha256(bare.encode()).hexdigest()[:16] == "0a290cd25db2c02f"
+        wrong_facts(d)
+        text_worlds()
+        import drop_facts                            # a question without written facts (scripts/build_all.py)
+        import drop_report
+        assert drop_facts.has(kg, {"qid": "q", "passages": [0]}) == ""
+        assert [drop_report.size(m) for m in ("qwen3-4b", "qwen3-1.7b", "qwen2.5-32b-instruct", "phi-4")] == [4, 1.7, 32, None]
         assert parse_turn('<action>{"tool": "search", "args": {"query": "a"}}') == \
             ("action", '{"tool": "search", "args": {"query": "a"}}', True)
         assert parse_turn("x")[0] == "none" and parse_turn("<think><answer>a</answer></think><answer>b</answer>")[1] == "b"
@@ -306,7 +481,7 @@ def main():
         assert kept == few[:len(kept)] and [x for x in more if int(x) < 40] == kept, "new questions join, the order stays"
         false_pages(q)
         assert em_f1("The Beatles.", "beatles") == (1, 1) and em_f1("Rome, Italy", "Rome")[0] == 0 and em_f1("unknown", "Rome") == (0, 0)
-    print("[check] KB tool, deleted facts, conditions and false pages ok")
+    print("[check] KB tool, deleted and wrong facts, passages gone and stated wrongly, conditions and false pages ok")
 
 
 if __name__ == "__main__":

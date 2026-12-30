@@ -64,7 +64,8 @@ prepare () {     # the passages of a corpus and their index
     if [ "$ENC" = hash ]; then "$PY" scripts/make_hash_index.py --corpus "$passages" --out "$index" || return 1
     else "$PY" scripts/build_e5_index.py --corpus "$passages" --out "$index" || return 1; fi
   fi
-  printf '{"encoder": "%s", "corpus": "%s", "index": "%s"}\n' "$ENC" "$passages" "$index" > "$DATA_DIR/corpus.$1.json"
+  local part=$DATA_DIR/corpus.$1.json.$$.$RANDOM.part      # put in place whole: several jobs may start together
+  printf '{"encoder": "%s", "corpus": "%s", "index": "%s"}\n' "$ENC" "$passages" "$index" > "$part" && mv -f "$part" "$DATA_DIR/corpus.$1.json"
 }
 start_search () {
   local port waited=0; port=$(port_of "$1")

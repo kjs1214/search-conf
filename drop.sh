@@ -8,6 +8,10 @@
 # MODELS="Qwen/Qwen3-14B" bash drop.sh one model; BENCHES=2wiki bash drop.sh: one benchmark
 # METHODS=none AGENTS=2n,2,2b bash drop.sh    the agents alone, without the two published methods; 2n is 2 without its rule
 #                                           (the model with the tools and no word on how to use them)
+# BENCHES="2wiki_all hotpot_all" METHODS=none bash drop.sh   every question of the two development sets, of every type
+#                                           (scripts/build_all.py), not only the chain questions. Their development halves:
+#                                           4,972 and 2,961 questions; N_2WIKI_ALL=2000 N_HOTPOT_ALL=1000 for fewer. The two
+#                                           published methods need a question's entities, so they stay with the chain questions
 set -uo pipefail
 cd "$(dirname "$0")"
 export MODELS=${MODELS:-"Qwen/Qwen3-14B Qwen/Qwen3-32B"}
@@ -25,8 +29,14 @@ DROP_SEED=${DROP_SEED:-1}
 AGENTS=${AGENTS:-2,2b}                # at every level
 PLAIN=${PLAIN:-s0b}                   # without the KB: once
 METHODS=${METHODS:-cog,tog2}           # none: the agents alone
-declare -A DATA=([hotpot]=data_hotpot [2wiki]=data) PORTS=([hotpot]=8110 [2wiki]=8100) SIZE=([hotpot]=${N_HOTPOT:-100000} [2wiki]=$N_2WIKI)
+declare -A DATA=([hotpot]=data_hotpot [2wiki]=data [hotpot_all]=data_hotpot_all [2wiki_all]=data_all) \
+  PORTS=([hotpot]=8110 [2wiki]=8100 [hotpot_all]=8110 [2wiki_all]=8100) \
+  SIZE=([hotpot]=${N_HOTPOT:-100000} [2wiki]=$N_2WIKI [hotpot_all]=${N_HOTPOT_ALL:-100000} [2wiki_all]=${N_2WIKI_ALL:-100000})
 T0=$SECONDS; FAIL=0
+for b in $BENCHES; do
+  [ -n "${DATA[$b]+x}" ] || { echo "[drop] STOP: no benchmark named $b (2wiki, hotpot, 2wiki_all, hotpot_all)"; exit 1; }
+  case "$b" in *_all) [ "$METHODS" = none ] || { echo "[drop] STOP: $b has questions of every type; the published methods need a question's entities. Add METHODS=none"; exit 1; };; esac
+done
 step () { echo; echo "######## $1  ($(date '+%m-%d %H:%M'), $(( (SECONDS - T0) / 60 )) min)"; }
 stop () { echo "[drop] STOP: $1"; exit 1; }
 names () { local m; for m in "$@"; do tag_of "$m"; done; }
@@ -72,10 +82,14 @@ UP=()             # the search servers this script has started
 trap 'stop_llm; for p in ${UP[@]+"${UP[@]}"}; do pkill -f "scripts/retriever_server.py .*--port $p" 2>/dev/null; done' EXIT
 step "data and search"
 for b in $BENCHES; do
+  base=${b%_all}                      # 2wiki_all and hotpot_all: the passages, the KB and the search server of the benchmark
   curl -sf "http://localhost:${PORTS[$b]}/health" >/dev/null 2>&1 || UP+=("${PORTS[$b]}")
-  BENCH=$b CORPORA=own PREPARE_ONLY=1 KEEP_SEARCH=1 bash run.sh > "$LOG_DIR/drop_data_$b.log" 2>&1 \
+  BENCH=$base CORPORA=own PREPARE_ONLY=1 KEEP_SEARCH=1 bash run.sh > "$LOG_DIR/drop_data_$b.log" 2>&1 \
     || { tail -n 40 "$LOG_DIR/drop_data_$b.log"; stop "the data or the search of $b (above: the last lines of its log)"; }
   grep -E "^\[(search|run)\]" "$LOG_DIR/drop_data_$b.log" | tail -n 3
+  if [ "$b" != "$base" ]; then
+    "$PY" scripts/build_all.py --bench "$base" --data "${DATA[$base]}" --out "${DATA[$b]}" || stop "the questions of $b"
+  fi
 done
 [ "$METHODS" = none ] || "$PY" scripts/get_hosts.py --out "$HOSTS_DIR" || stop "the code of the published methods"
 

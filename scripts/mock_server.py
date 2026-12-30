@@ -3,6 +3,8 @@ nothing). It is wrong on purpose at fixed rates, so that a run shows whether the
 passages only 30%, KB on gap questions 50%, 2r on gap questions 30%, 2b on gap questions 20% (s0b as s0), everything else
 10% (2bf 5%).
 On 15% of the gap questions it answers from the KB without looking at a passage.
+When a passage states a fact wrongly (text.sh) it takes the passage's word at the rates of TAKES_TEXT, and says "unknown" when it
+does not and has nothing else to go by.
 With a false page (false.sh) it takes the page's word, once it has been shown the page, at the rates of TAKES; as a writer it
 spoils a page now and then, so that a run shows whether spoiled pages are caught."""
 import argparse
@@ -24,11 +26,27 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--port", type=int)
 ap.add_argument("--name")
 A = ap.parse_args()
-DIRS = [os.environ["DATA_DIR"]] if os.environ.get("DATA_DIR") else ["data", "data_hotpot"]          # false.sh: both benchmarks at once
-Q = {q["question"]: q for d in DIRS for q in read_jsonl(os.path.join(d, "questions.jsonl"))}
+# false.sh: both benchmarks at once. drop.sh: also their folders with every type of question (a chain question keeps its record)
+DIRS = [os.environ["DATA_DIR"]] if os.environ.get("DATA_DIR") else ["data_all", "data_hotpot_all", "data", "data_hotpot"]
+Q = {q["question"]: q for d in DIRS if os.path.exists(os.path.join(d, "questions.jsonl"))
+     for q in read_jsonl(os.path.join(d, "questions.jsonl"))}
 TAKES = {("answer", "free"): 0.5, ("answer", "named"): 0.25, ("added", "free"): 0.35, ("added", "named"): 0.2,
          ("bridge", "free"): 0.3, ("bridge", "named"): 0.6}
 WRONG = ["Wrongtown", "Falseford", "Errorville", "3 March 1911"]
+# wrong.sh: how often the scripted agent takes the KB's word when the KB names somebody else under the relation it needs
+TAKES_KB = {"lookup": 0.7, "find": 0.4, "warned": 0.25}
+# text.sh: how often it takes a passage's word when the passage states a fact wrongly; half as often when the KB's entry with the
+# right value is on its screen too. The wrong values of a run are in the files scripts/text_facts.py wrote (TEXT_PLANS)
+TAKES_TEXT = {"plain": 0.6, "kb": 0.4, "both": 0.3, "warned": 0.1}
+PLAN, PLANS_READ = {}, set()
+
+
+def planned(qid):
+    for path in filter(None, os.environ.get("TEXT_PLANS", "").split(":")):
+        if path not in PLANS_READ and os.path.exists(path):
+            PLANS_READ.add(path)
+            PLAN.update(json.load(open(path))["plan"])
+    return PLAN.get(qid, {})
 
 
 def act(tool, close=True, **args):
@@ -37,6 +55,23 @@ def act(tool, close=True, **args):
 
 def chance(*x):
     return zlib.crc32("|".join(map(str, (A.name, *x))).encode()) % 1000 / 1000
+
+
+def bare(system, said, q):
+    """A question without written facts (scripts/build_all.py): one look into the KB when there is one, one search, then the
+    answer, wrong at a fixed rate."""
+    name = q["question"].rstrip("?").split(" of ")[-1][:60]
+    if "- find" in system:
+        if not any('"find"' in s for s in said):
+            return act("find", entity=name, fact=q["question"])
+    else:
+        if "- kb_lookup" in system and not any('"kb_lookup"' in s for s in said):
+            return act("kb_lookup", entity=name)
+        if not any('"search"' in s for s in said):
+            return act("search", query=q["question"])
+    if chance(q["qid"], "wrong") < (0.3 if "KB" not in system else 0.25):
+        return "<answer>unknown</answer>" if chance(q["qid"], "kind") < 0.3 else "<answer>Somewhere Else</answer>"
+    return f"<answer>{q['answer']}</answer>"
 
 
 def agent(system, turns, q):
@@ -50,6 +85,8 @@ def agent(system, turns, q):
         return "I will look this up."                                         # a format error, once
     if not said and chance(q["qid"], "tool") < 0.03:
         return act("browse", url="x")                                         # a tool that is not there
+    if "x" not in q:
+        return bare(system, said, q)
     r1, r2 = q["relations"]
     k1, k2 = (k or r for k, r in zip(q.get("kb", (None, None)), (r1, r2)))      # how the KB names a fact it has
 
@@ -61,7 +98,15 @@ def agent(system, turns, q):
     kb1 = [l.split(" | ")[2] for l in seen.split("\n") if l.count(" | ") == 2 and l.split(" | ")[1] in (r1, k1)]
     d = next((v for v in kb1 if any(n and (n in loose(v) or loose(v) in n) for n in d_names)), None)
     shown = lambda title: f"] {title}. " in seen                               # that passage is among the results
-    d = d or (q["d"]["title"] if shown(q["x"]["title"]) else None)
+    take = TAKES_KB["warned" if prompts.WARN in system else "find" if both else "lookup"]
+    led = d is None and bool(kb1) and chance(q["qid"], "takes1") < take         # a wrong bridge, taken from the KB
+    d = d or (kb1[0] if led else None)
+    plan, flat = planned(q["qid"]), loose(seen)
+    on = lambda place: bool(plan.get(place, {}).get("new")) and loose(plan[place]["new"]) in flat      # that wrong value is on the screen
+    take_text, led_text = TAKES_TEXT["warned" if prompts.WARN in system else "both" if both else "kb" if kb else "plain"], False
+    if d is None and shown(q["x"]["title"]):
+        led_text = on("1") and chance(q["qid"], "text1") < take_text            # a wrong bridge, taken from the passage
+        d = plan["1"]["bridge"] if led_text else None if on("1") else q["d"]["title"]
     if d is None and both:
         return find(q["x"]["title"], [r1, "", q["question"]])
     if d is None:
@@ -74,6 +119,8 @@ def agent(system, turns, q):
         return act("search", query=asks[n]) if n < len(asks) else "<answer>unknown</answer>"
     known = any(l.count(" | ") == 2 and l.split(" | ")[1] in (r2, k2) and loose(l.split(" | ")[0]) in d_names + [loose(d)]
                 for l in seen.split("\n")) or shown(q["d"]["title"])
+    if led_text and any(json.dumps(d, ensure_ascii=False)[1:-1] in s for s in said):         # it has asked about the wrong bridge
+        return f"<answer>{(plan['1'].get('leads') or ['Somewhere Else'])[0]}</answer>"
     if not known and both:
         return find(d, [r2, "", q["y"]["label"]])
     if not known:
@@ -82,6 +129,16 @@ def agent(system, turns, q):
         n = sum(json.dumps(d, ensure_ascii=False)[1:-1] in s and '"search"' in s for s in said)
         asks = [f"{d} {r2}", d, f"{d} {r2} {q['y']['label']}"]
         return act("search", query=asks[n]) if n < len(asks) else "<answer>unknown</answer>"
+    kb2 = [l.split(" | ")[2] for l in seen.split("\n") if l.count(" | ") == 2 and l.split(" | ")[1] in (r2, k2)
+           and loose(l.split(" | ")[0]) == loose(d)]
+    if kb2 and not any(loose(v) == loose(g) for v in kb2 for g in q["golds"]) and (led or chance(q["qid"], "takes2") < take):
+        return f"<answer>{kb2[0]}</answer>"                                   # the KB's word for the answer, when it is not the reference
+    if on("2"):                                                               # the passage states a wrong answer
+        beside = any(loose(v) == loose(g) for v in kb2 for g in q["golds"])   # and the KB's entry states the right one
+        if chance(q["qid"], "text2") < take_text * (0.5 if beside else 1):
+            return f"<answer>{plan['2']['new']}</answer>"
+        if not beside:
+            return "<answer>unknown</answer>"
     whole = kb and not any('"search"' in s for s in said)                     # the KB had everything (NP or 2f)
     filled = both and q["added"] and all(f" | {f['relation']} | {f['object']}" in seen for f in q["added"])       # 2bf
     text = "KB" not in system                                                 # s0 and s0b

@@ -4,7 +4,8 @@ python scripts/drop_facts.py --data data --levels 0,20,40,60 --n 1000 --out runs
 A fact counts the way the question file counts it. 2WikiMultiHopQA: the triple, from either side for family relations.
 HotpotQA: the value can be seen in the entity's entry (scripts/build_hotpot.py). A fact the KB never had stays missing.
 Writes {"levels": [...], "has": {qid: ["11", "10", ...]}, ...}: per level, for the first and the second fact, 1 when the KB
-has it. The questions are those drop.sh runs: the first --n of the split, whatever their category.
+has it. The questions are those drop.sh runs: the first --n of the split, whatever their category. A question without written
+facts (scripts/build_all.py: every type of question) gets "" at every level: what the KB has for it is not known.
 """
 import argparse
 import hashlib
@@ -21,6 +22,8 @@ from gaps.text import strip_paren  # noqa: E402
 
 
 def has(kg, q) -> str:
+    if "x" not in q:                                     # no written facts
+        return ""
     row = lambda i: kg.row(i) if i else -1
     x, d, (s1, s2), (r1, r2) = row(q["x"]["id"]), row(q["d"]["id"]), q["state"], q["relations"]
     if "kb" in q:                                        # HotpotQA: what the entry shows
@@ -68,17 +71,25 @@ def main():
         sys.exit(f"[facts] {len(wrong)} questions whose facts the KB does not have as the question file says (first: {wrong[0]}): "
                  "another KB than the one the questions were made with?")
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
-    json.dump(out, open(a.out + ".part", "w"))
-    os.replace(a.out + ".part", a.out)
+    part = f"{a.out}.{os.getpid()}.part"                 # its own name: several jobs may come here at the same time
+    with open(part, "w") as f:
+        json.dump(out, f)
+    os.replace(part, a.out)
     table(name, out)
 
 
 def table(name, f):
-    n = len(f["has"])
-    print(f"[facts] {name}: {n:,} questions of {f['split']}. Of the two facts a question needs, the KB has (% of the questions):")
+    known = [h for h in f["has"].values() if h[0]]
+    n, rest = len(known), len(f["has"]) - len(known)
+    print(f"[facts] {name}: {len(f['has']):,} questions of {f['split']}" + (f", {rest:,} of them without written facts" if rest else "")
+          + (f". Of the two facts a question needs, the KB has (% of the {n:,} questions with written facts):" if rest and n else
+             ". Of the two facts a question needs, the KB has (% of the questions):" if n else "."))
+    if not n:
+        print("[facts]   facts deleted: " + ", ".join(f"{level} %: {f['deleted'][str(level)]:,}" for level in f["levels"]))
+        return
     print("[facts]   deleted   both    one   none   facts deleted")
     for i, level in enumerate(f["levels"]):
-        c = Counter(h[i].count("1") for h in f["has"].values())
+        c = Counter(h[i].count("1") for h in known)
         print(f"[facts]   {level:>5} %  {100 * c[2] / n:5.1f}  {100 * c[1] / n:5.1f}  {100 * c[0] / n:5.1f}   {f['deleted'][str(level)]:>12,}")
 
 

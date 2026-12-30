@@ -230,3 +230,55 @@ class Thin(KG):
         keep = keep[fam[order]]
         left = np.concatenate([[0], np.cumsum(keep, dtype=np.int64)])
         self.back_off, self.back_rel, self.back_sub = left[kg.back_off], kg.back_rel[keep], kg.back_sub[keep]
+
+
+WRONG_STREAM = 1_000_003     # the numbers that decide which facts are wrong are not those that decide which are deleted
+WRONG_TRIES = 8
+
+
+def other_objects(kg: KG, seed: int) -> np.ndarray:
+    """For every fact the object it has when it is stated wrongly: the object of another fact with the same relation, at a
+    place fixed by the fact's own place and the seed, never its own object. So a wrong "place of birth" is a place of birth
+    of somebody else, and often-named objects are often the wrong one. A fact keeps its object when no other object stands
+    under its relation (after WRONG_TRIES draws)."""
+    n = len(kg.fact_rel)
+    order = np.argsort(kg.fact_rel, kind="stable")           # the facts relation by relation, in the order of the files
+    rel, obj = kg.fact_rel[order], kg.fact_obj[order]
+    start = np.searchsorted(rel, rel, "left")
+    size = np.searchsorted(rel, rel, "right") - start
+    new = kg.fact_obj.copy()
+    todo = np.flatnonzero(size > 1)
+    for t in range(WRONG_TRIES):
+        if not len(todo):
+            break
+        u = unit(n, seed + WRONG_STREAM * (t + 2))[order[todo]]
+        step = 1 + np.minimum((u * (size[todo] - 1)).astype(np.int64), size[todo] - 2)        # 1 .. size - 1: another place
+        got = obj[start[todo] + (todo - start[todo] + step) % size[todo]]
+        ok = got != obj[todo]
+        new[order[todo[ok]]] = got[ok]
+        todo = todo[~ok]
+    return new
+
+
+class Wrong(KG):
+    """The KB with a share of its facts stated wrongly (wrong.sh). Every fact has a fixed number in [0, 1), another one than
+    Thin's, and when the number is below the share the fact keeps its subject and relation and has another object
+    (other_objects). What is wrong at 20 % is wrong in the same way at 40 %. Nothing is deleted and nothing is added; entities
+    and their names stay. A family fact is one fact, so it moves on both sides at once ("X | father | D" becomes
+    "X | father | E" in the entry of X, and E's entry names X); its counterpart ("D | child | X") is another fact with its own
+    number, so an entry can show a wrong father next to the right one stated from the other side."""
+
+    def __init__(self, kg: KG, share: float, seed: int = 1):
+        self.__dict__.update(kg.__dict__)
+        n = len(kg.fact_rel)
+        new = other_objects(kg, seed)
+        hit = (unit(n, seed + WRONG_STREAM) < share) & (new != kg.fact_obj)
+        self.share, self.wrong = share, int(hit.sum())
+        self.fact_obj = np.where(hit, new, kg.fact_obj).astype(kg.fact_obj.dtype)
+        # the family facts by object: the same facts once more, with the objects they have now
+        fam = np.flatnonzero(np.isin(kg.fact_rel, [kg.rel_code[r] for r in FAMILY]))
+        subject = (np.searchsorted(kg.fact_off, fam, "right") - 1).astype(kg.back_sub.dtype)
+        rel, obj = kg.fact_rel[fam], self.fact_obj[fam]
+        order = np.lexsort((subject, rel, obj))
+        self.back_rel, self.back_sub = rel[order], subject[order]
+        self.back_off = np.searchsorted(obj[order], np.arange(len(kg.fact_off))).astype(kg.back_off.dtype)

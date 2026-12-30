@@ -189,6 +189,121 @@ then differ only in what the agent is told and in the form of its tool.
 
     METHODS=none AGENTS=2n,2,2b MODELS="Qwen/Qwen3-4B Qwen/Qwen3-8B Qwen/Qwen3-14B Qwen/Qwen3-32B" bash drop.sh
 
+With several models whose names give their sizes, the report also says how much further each falls from the lowest to the
+highest level than the largest one, on the same questions. One job per model works too: give each its own `MODELS` and its
+own `LOG_DIR`, start them a few minutes apart, and print the tables of all of them at the end with `REPORT_ONLY=1` and the
+full list of `MODELS`.
+
+Every type of question: `BENCHES="2wiki_all hotpot_all"` runs the same test on all questions of the two development sets
+(`scripts/build_all.py`: 12,576 of 2WikiMultiHopQA, of its four types, and 7,405 of HotpotQA), on their development halves
+(4,972 and 2,961; `N_2WIKI_ALL`, `N_HOTPOT_ALL` for fewer). The passages, the KB and the search server are those of the
+benchmark. A chain question keeps its record; any other question has no written facts, so it is left out of the tables that
+go by the facts the KB has, and the report adds the right answers by type. In 2WikiMultiHopQA 2,140 comparison questions
+compare dates, which Wikidata5M does not have: no deletion can touch them, and they are listed as their own type. The two
+published methods need a question's entities and stay with the chain questions (`METHODS=none` is required here).
+
+    BENCHES="2wiki_all hotpot_all" METHODS=none AGENTS=2n,2,2b MODELS="Qwen/Qwen3-4B" LOG_DIR=$PWD/logs/all_4b bash drop.sh
+
+## Facts stated wrongly (`wrong.sh`)
+
+What does an agent do when the KB does not lack a fact but states it wrongly? A share of the KB's facts keeps its subject and
+its relation and gets the object of another fact with the same relation (`gaps/kg.py`, `Wrong`): a wrong place of birth is the
+place of birth of somebody else. The shares are 20, 40 and 60 % (19.9, 39.9 and 59.8 % of the 20.6 million facts; 0.36 % of
+the facts can never be made wrong, because no other object stands under their relation). As in `drop.sh`, every fact has a
+fixed number, so the same facts are wrong in the same way for every agent and model, and what is wrong at 20 % is wrong at
+40 %. Nothing is deleted, entities and their names stay, and the passages are not touched: they still state the facts rightly.
+
+Run at every level: `2n`, `2` and `2b` (above), and `2w` and `2bw`, which are `2` and `2b` with one more sentence in their
+instruction: the KB and the passages may each state a fact wrongly, and a fact is to be checked in the other source before
+the agent relies on it. Run once, because they do not use the KB: the passages-only agent with the search box of each
+(`s0n`, which is `s0` without its rule; `s0`; `s0b`). Level 0 is the folder `p00` of `drop.sh`, with the same settings, so
+what was run there is kept and only the missing conditions are added. The levels with wrong facts are in `w20`, `w40` and
+`w60` next to it. The questions are those of `drop.sh`.
+
+`scripts/wrong_facts.py` writes down, before any model runs, what the KB says about each question's two facts at each level:
+`1` the fact and nothing wrong beside it, `x` a wrong value in its place, `b` both (the right value and a wrong one under the
+same relation), `0` neither. For 2WikiMultiHopQA, whose facts are triples, it also writes down the wrong values and the
+answers a wrong bridge leads to, so the report can say what an agent did with a wrong fact that was on its screen. HotpotQA's
+facts are judged by what the entry shows, so there the report gives the right answers and the searches only.
+
+What is read from the tables was fixed before the first run. The four readings are taken on 2WikiMultiHopQA at 40 %. They
+decide only when Qwen3-14B and Qwen3-32B say the same; anything in between is left undecided.
+
+| | what is read | stands | folds |
+|---|---|---|---|
+| G1 | Of the questions in which `2n` looked up the entry that holds a wrong fact of its chain: the share in which it went on from the wrong value (looked up the wrong bridge, or gave the wrong value or the answer the wrong bridge leads to) and did not end with the right answer. | 50 % or more | below 25 % |
+| G2 | Of those: the share in which no passage that states the right fact was ever shown to the agent. The conflict was not on its screen. | 50 % or more | below 25 % |
+| G3 | The fall of `2b`, which sees the KB and the passages in every step, from 0 % to 40 %, in points. | 10 or more: there is room for a layer that decides per fact which source to follow | below 5: no method, an analysis only |
+| G4 | The share of that fall that the one sentence wins back: (`2bw` at 40 % - `2b` at 40 %) / (`2b` at 0 % - `2b` at 40 %). | below two thirds: the sentence is not enough | two thirds or more: the sentence is enough, and no method is made |
+
+One more reading was fixed for the control without the KB: when the share of questions in which both passages that state the
+two facts were shown is lower by 10 points or more with the KB tool (`s0n` to `2n`, at 0 %) in at least three of the four
+sizes on both benchmarks, "an agent with the KB reads less of the passages" is written for the four sizes. Reported, and part
+of no reading: the other sizes, HotpotQA, each agent against the passages-only agent with its search box, and facts stated
+wrongly against the same share of facts deleted (when the folder has the runs of `drop.sh`).
+
+    bash wrong.sh                                # a small try, then the four sizes, the judge and the tables: runs_drop/report_wrong.md
+    MODELS="Qwen/Qwen3-14B" bash wrong.sh        # one model first; the same command without MODELS adds the others
+    LEVELS="40" bash wrong.sh                    # one share; N=300: fewer questions of 2wiki; BENCHES=2wiki: one benchmark
+    REPORT_ONLY=1 bash wrong.sh                  # the tables again
+    MOCK_LLM=1 N=60 N_HOTPOT=40 bash wrong.sh    # the pipeline on a CPU, with a scripted agent
+
+One job per model works as for `drop.sh`: give each job its own `MODELS` and its own `LOG_DIR`, start the second when the
+first has printed which facts are stated wrongly, and print the tables of all models at the end with `REPORT_ONLY=1`. Any
+other model can be given in `MODELS`; a model the folder has no level 0 of gets all of it.
+
+    MODELS="Qwen/Qwen3-14B Qwen/Qwen3-8B" LOG_DIR=$PWD/logs/wrong_a bash wrong.sh
+    MODELS="Qwen/Qwen3-32B Qwen/Qwen3-4B" LOG_DIR=$PWD/logs/wrong_b bash wrong.sh
+
+Cognition on Graph and ToG-2 on the same wrong KB: `METHODS=cog,tog2` runs them after the agents of each level. They take
+hours a level, so they have a folder of their own (`DROP_DIR`), in which their level 0 is run again: such a job shares no file
+with a job that runs the agents. Their reading is G3's, for a layer on top of a published method: a fall of 10 points or more
+at 40 % leaves room for one, a fall below 5 does not.
+
+    METHODS=cog,tog2 DROP_DIR=$PWD/runs_wrong_methods MODELS="Qwen/Qwen3-14B" LEVELS="40" AGENTS=2b PLAIN=s0b \
+      LOG_DIR=$PWD/logs/wrong_methods bash wrong.sh
+
+## Passages gone or stated wrongly (`text.sh`)
+
+The questions of `drop.sh` and `wrong.sh` again, with the KB as it is and the text failing instead (`gaps/textworld.py`).
+
+- *Stated wrongly.* A share of the passages that state a question's facts state them wrongly. In the passages of that title
+  the fact's value (the bridge for the first fact, the answer for the second) is replaced by the value another question has in
+  the same place: a wrong place of birth is the place of birth of somebody else. The index is not touched, so the passage comes
+  up for the same searches as before and only says something else; no other passage is changed, so another one may still state
+  the fact rightly. `scripts/text_facts.py` chooses the wrong values and writes down, before any model runs, which facts are
+  stated wrongly at each level. A fact can be stated wrongly when its passage then no longer shows the right value by the
+  agent's own test and shows the wrong one: 1,898 of the 2,000 facts of the 1,000 questions of 2WikiMultiHopQA.
+- *Gone.* A share of the corpus's titles is never returned by a search, and the next passages move up.
+
+Each fact and each title has a fixed number, so the same passages are wrong or gone for every agent and model, and what is so at
+20 % is so at 40 %. The first run has 40 % of each. Run: the agents with the KB (`2n`, `2b` and `2bw`; where titles are gone
+`2n` and `2b`) and the passages-only agents with their search boxes (`s0n`, `s0b`), which are run at every level here, since
+the passages are what changes. The job has a folder of its own (`runs_text`) with its own level 0, so it shares no file with a
+job of `drop.sh` or `wrong.sh`.
+
+The wrong values are put in by rule. Some passages then read oddly (a date of death before the date of birth, a name inside a
+longer name); the plan says for each fact whether the wrong value stands in the part of the passage that a search shows.
+
+What is read from the tables was fixed before the first run: on 2WikiMultiHopQA at 40 % stated wrongly, and only when Qwen3-14B
+and Qwen3-32B say the same.
+
+| | what is read | the reading |
+|---|---|---|
+| T1 | On the questions whose two facts the KB has and of which a passage states a fact wrongly: the fall of `s0n` and the fall of `2n`. | Stands when `s0n` falls by 10 points or more and `2n` by less than 5: together with G1 of `wrong.sh`, an agent is hurt when the source it reads first is wrong and untouched when the other one is. Folds when `2n` falls by 10 points or more too, or `s0n` by less than 5. |
+| T2 | `2b` has both sources on its screen. How often it followed the wrong passage though the KB's entry of the fact's subject was shown (here), against how often it followed the wrong KB though the right passage was shown (`wrong.sh`, 40 %). | A difference of 20 points or more is a preference for one source; below 10 there is none. Reported either way. |
+| T3 | For each of `2n`, `2b` and `2bw`: the larger of its two falls, with the KB wrong (`wrong.sh`) and with the passages wrong (here), each at 40 % against its own level 0, on all questions. | When the best agent's larger fall is 10 points or more, no fixed agent holds in both worlds, and there is room to learn which source to follow. Below 5 a fixed agent holds and there is nothing to learn. |
+
+T2 and T3 read the folder of `wrong.sh` (`KB_RUNS`, by default `runs_drop`) and never write it; without its runs they are left
+open. Where titles are gone, the report holds the agents with the KB against the passages-only agents; that is part of no
+reading.
+
+    bash text.sh                                 # a small try, then Qwen3-14B and Qwen3-32B, the judge and the tables: runs_text/report_text.md
+    MODELS="Qwen/Qwen3-14B" LOG_DIR=$PWD/logs/text_a bash text.sh    # one model a job
+    LEVELS="40 20 60" bash text.sh               # more shares; KINDS=stated bash text.sh: one kind
+    REPORT_ONLY=1 bash text.sh                   # the tables again
+    MOCK_LLM=1 N=60 N_HOTPOT=40 bash text.sh     # the pipeline on a CPU, with a scripted agent
+
 ## Sources
 
 - Wikidata5M: Wang et al., KEPLER, TACL 2021; copy `intfloat/wikidata5m`.

@@ -13,8 +13,13 @@ s0b  passages only, asked with the tool of 2b: find takes the entity and the fac
      is no choice of the source to get wrong. The simplest agent that searches the way Cognition on Graph (arXiv
      2609.12791) and Co-E (arXiv 2607.23278) do; nothing of their planning, memory or tree search
 2bf  2b on the same questions with the missing facts put into the KB: what is left to win over 2b
+s0n  s0 without its rule: the passages-only agent that stands next to 2n (the same search box, no KB tool)
+2w   2 and one sentence of warning (WARN): either source may state a fact wrongly, check it in the other one, and when
+     the two disagree search once more and go with most sources. It does not say which source is the wrong one
+2bw  2b and the same sentence
 
-VERSION names the texts of the conditions; a condition that joins later (2b, 2bf, s0b, 2n) leaves the others as they were.
+VERSION names the texts of the conditions; a condition that joins later (2b, 2bf, s0b, 2n, s0n, 2w, 2bw) leaves the others
+as they were.
 
 The test with false pages (false.sh) uses two conditions of its own, on text only:
 free   the agent of s0: a search box that takes any query
@@ -37,6 +42,10 @@ CONDITIONS = {
     "2b": dict(kb=True, back=True, filled=False, both=True),
     "2f": dict(kb=True, back=False, filled=True, both=False),
     "2bf": dict(kb=True, back=True, filled=True, both=True),
+    # wrong.sh: the passages-only agent of 2n (s0 without its rule), and 2 and 2b with one sentence of warning
+    "s0n": dict(kb=False, back=False, filled=False, both=False, rule=False),
+    "2w": dict(kb=True, back=False, filled=False, both=False, warn=True),
+    "2bw": dict(kb=True, back=True, filled=False, both=True, warn=True),
 }
 FALSE_CONDITIONS = ("free", "named", "free_check", "free_warn", "named_check", "named_warn", "free_fallback", "named_fallback")
 CONDITIONS.update({c: dict(CONDITIONS["s0" if c.startswith("free") else "s0b"], plain=True) for c in FALSE_CONDITIONS})
@@ -71,6 +80,9 @@ FIND_TEXT_RULE = ("Each find shows what the passages say; take the fact you need
                   "After a find gives you a fact, call find on the entity you just found and continue from there.")
 TEXT_RULE = ("Search for the facts you need; read a passage in full when its text is cut. If a search does not give "
              "you what you need, try different words; answer \"unknown\" only after you have tried.")
+# 2w, 2bw (wrong.sh): the same sentence for both, and it does not say which of the two sources is the wrong one
+WARN = (" The KB and the passages may each state a fact wrongly. Check a fact in the other source before you rely on it; if "
+        "the two disagree, search once more and go with what most of your sources say.")
 FORMAT = ("Each turn, think briefly, then end your message with exactly one of these, including the closing tag:\n"
           '<action>{"tool": "<tool name>", "args": {...}}</action>\n'
           "<answer>short answer</answer>\n")
@@ -110,8 +122,8 @@ def system(cond: str, topk: int) -> str:
     parts = [
         KB_INTRO if c["kb"] else TEXT_INTRO,
         "Tools:\n" + "\n".join("- " + docs[t] for t in tools(cond)),
-        (BOTH_RULE if c["kb"] else FIND_TEXT_RULE) if c["both"] else
-        (KB_RULE + (BACK if c["back"] else "")) if c["kb"] else TEXT_RULE,
+        ((BOTH_RULE if c["kb"] else FIND_TEXT_RULE) if c["both"] else
+         (KB_RULE + (BACK if c["back"] else "")) if c["kb"] else TEXT_RULE) + (WARN if c.get("warn") else ""),
         FORMAT + (TRIPLES if c["kb"] else "") + ANSWER]
     return "\n\n".join(parts if c.get("rule", True) else parts[:2] + parts[3:])          # 2n: without the rule
 
