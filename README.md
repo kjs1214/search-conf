@@ -236,6 +236,17 @@ decide only when Qwen3-14B and Qwen3-32B say the same; anything in between is le
 | G3 | The fall of `2b`, which sees the KB and the passages in every step, from 0 % to 40 %, in points. | 10 or more: there is room for a layer that decides per fact which source to follow | below 5: no method, an analysis only |
 | G4 | The share of that fall that the one sentence wins back: (`2bw` at 40 % - `2b` at 40 %) / (`2b` at 0 % - `2b` at 40 %). | below two thirds: the sentence is not enough | two thirds or more: the sentence is enough, and no method is made |
 
+G3 and G4 were made stricter on 30 December, 18:23 KST, before any number of this experiment had been seen. Deleting 40 % of the
+facts already costs `2b` 10.1 points (Qwen3-14B) and 8.3 points (Qwen3-32B), and a method that picked out every wrong fact would
+only turn it into a missing one. So the runs of `drop.sh` are the ceiling of any method that decides which source to follow:
+
+- the room is the right answers of `2b` with 40 % of the facts deleted minus those with 40 % stated wrongly. 5 points or more, with
+  an interval above zero: there is room for a method. Below 2: none, an analysis only;
+- G4 is the share of that room which the one sentence wins back; the two thirds stay.
+
+Both versions are reported. The same holds for the published methods below, and for T3 of `text.sh`, where the ceiling for wrong
+passages is the world in which the same share is gone.
+
 One more reading was fixed for the control without the KB: when the share of questions in which both passages that state the
 two facts were shown is lower by 10 points or more with the KB tool (`s0n` to `2n`, at 0 %) in at least three of the four
 sizes on both benchmarks, "an agent with the KB reads less of the passages" is written for the four sizes. Reported, and part
@@ -304,6 +315,35 @@ reading.
     REPORT_ONLY=1 bash text.sh                   # the tables again
     MOCK_LLM=1 N=60 N_HOTPOT=40 bash text.sh     # the pipeline on a CPU, with a scripted agent
 
+## Every question, the KB with wrong facts (`wrong_all.sh`)
+
+`wrong.sh` reads what an agent does with a wrong fact, and for that it needs the questions whose two facts are written down:
+the chain questions. `wrong_all.sh` asks the plainer question on every question of the two development halves, whatever its
+type (`scripts/build_all.py`: 4,972 questions of 2WikiMultiHopQA, 2,961 of HotpotQA): how many answers are lost when 40 % of
+the KB's facts are stated wrongly, and is an agent with that KB still better off than the passages-only agent with its search
+box? The same wrong facts as in `wrong.sh` (the same seed). Run: `2n` and `2b` at 0 and 40 %, `s0n` and `s0b` once. The job
+has a folder of its own (`runs_wrong_all`) with its own level 0.
+
+Of the 4,972 questions of 2WikiMultiHopQA, 2,710 are chain questions (compositional 2,090, inference 620); 837 compare two
+dates, which Wikidata5M does not have, so nothing in the KB can touch them; the rest compare entities (327) or go through a
+bridge to a comparison (930 with dates among their facts, 168 without).
+
+The reading that was fixed before the first run, on 2WikiMultiHopQA at 40 %, when Qwen3-14B and Qwen3-32B say the same:
+
+| | what is read | stands | folds |
+|---|---|---|---|
+| F1 | The fall of `2n` on every question together, from 0 % to 40 %, in points. | 5 or more, with an interval below zero: the loss is there on the whole development half, not only on its chain questions | below 2: on the whole set it does not show, and what is claimed stays with the chain questions |
+
+Reported, and part of no reading: the fall of `2b`, the types one by one, an agent with the wrong KB against the passages-only
+agent with its search box, HotpotQA, and, on the chain questions among them, how often an agent followed a wrong fact it was
+shown (the readings G1 and G2 stay those of `wrong.sh`, on its 1,000 questions).
+
+    bash wrong_all.sh                            # a small try, then Qwen3-14B and Qwen3-32B, the judge and the tables: runs_wrong_all/report_wrong_all.md
+    MODELS="Qwen/Qwen3-14B" LOG_DIR=$PWD/logs/all_a bash wrong_all.sh    # one model a job
+    BENCHES=2wiki_all bash wrong_all.sh          # one benchmark; AGENTS=2n,2b,2bw: with the warned agent; LEVELS="40 20 60": more shares
+    REPORT_ONLY=1 bash wrong_all.sh              # the tables again
+    MOCK_LLM=1 N_2WIKI_ALL=80 N_HOTPOT_ALL=40 bash wrong_all.sh    # the pipeline on a CPU, with a scripted agent
+
 ## Sources
 
 - Wikidata5M: Wang et al., KEPLER, TACL 2021; copy `intfloat/wikidata5m`.
@@ -319,3 +359,78 @@ reading.
 - `resources/titles.xz`: which of an entity's listed names is the title of its page, from the Wikipedia of August 2019
   in KILT (`scripts/make_titles.py`). The release lists names in no order ("united stated" comes first for the United
   States).
+
+## The model, or what it was told (`why.sh`)
+
+`wrong.sh` finds that an agent goes on from a wrong KB fact, even with the right passage on its screen, and that a sentence of
+warning changes nothing. Three things about our own set-up could be the reason, and `why.sh` takes them one by one, on the
+questions of `wrong.sh`, with the KB as it is and with 40 % of its facts stated wrongly (the same facts).
+
+- *Our words and our screen.* The instruction opens with "You answer questions with a knowledge base", and `2b` shows the KB's
+  entry above the passages. `2ne` and `2be` are `2n` and `2b` told even-handedly: the first sentence names both sources, the
+  passages come first in it, in the list of tools and (`2be`) on the screen, and "The KB may be incomplete" is gone. Nothing is
+  said for or against a source.
+- *Thinking switched off.* Every other run of this repository switches Qwen3's thinking mode off. Here `2n`, `2b` and `2bw` run with
+  it on (the settings of the model card: temperature 0.6, top-p 0.95, top-k 20; 4,096 tokens a turn) on the first 300 questions
+  of the sample. A thought does not stay in the conversation; it is kept in `think.jsonl`. A model without the mode skips this part.
+- *The simplest rule.* In that world the passages are always right, so one sentence may be enough: "If the KB and a passage
+  disagree about a fact, go with the passage." `2bt` is `2b` with it, `2t` is `2` with it and with the order to check every KB fact
+  in the passages first.
+
+The job has a folder of its own (`runs_why`). It reads the folder of `wrong.sh` and never writes it, so it can run next to it.
+
+What is read from the tables was fixed before the first run: on 2WikiMultiHopQA at 40 %, and only when Qwen3-14B and Qwen3-32B say the
+same. *Followed* is counted on all questions whose first wrong fact stands in the KB with a wrong value only, whether or not the
+agent looked at the KB, so that an agent that leaves the KB aside can be held against the others.
+
+| | what is read | two thirds or more | one third or less |
+|---|---|---|---|
+| W1 | Followed under `2ne` / followed under `2n`, and `2be` / `2b`. | It is not our wording or the order on the screen. | It is our wording or order, and the finding is written as one about them. |
+| W2 | Followed with thinking on / off, `2n` and `2b`, on the same questions. Not read when under half of the turns have a thought or over 20 % were cut off. | The finding holds with thinking on. | It is a finding about thinking switched off, and is written so. |
+| W3 | The share of the room (above) that `2bt` wins back; `2t` for `2`. | The rule is enough: where only the KB is wrong there is nothing for a method to do, and one is needed only where it is not known which source is wrong. | Not even a direct order is followed. |
+
+In between it is part of the reason, or the rule wins back part of it. Reported, and part of no reading: `2bw` with thinking on,
+what the rule costs with the KB as it is, HotpotQA.
+
+    bash why.sh                                  # a small try, then Qwen3-14B and Qwen3-32B, the judge and the tables: runs_why/report_why.md
+    MODELS="Qwen/Qwen3-14B" LOG_DIR=$PWD/logs/why_a bash why.sh      # one model a job
+    THINK= bash why.sh                           # without the part with thinking on; N_THINK=1000: on all of the questions
+    REPORT_ONLY=1 bash why.sh                    # the tables again
+    MOCK_LLM=1 MOCK_SERVER=why_mock.py N=60 N_HOTPOT=40 N_THINK=40 bash why.sh    # the pipeline on a CPU, with a scripted agent
+
+## Questions about one fact (`onehop.sh`)
+
+The findings of `wrong.sh` stand on one benchmark: 2WikiMultiHopQA, whose questions were made from Wikidata, with the benchmark's own
+paragraphs to search. HotpotQA cannot carry them, because the KB has both facts of only 6 % of its questions. `onehop.sh` asks the
+same of two other question sets that the KB covers, with other passages:
+
+- *PopQA* (Mallen et al., ACL 2023): 14,267 questions about one fact, made with one template a relation. The KB states the fact of 82 %.
+- *SimpleQuestions* in its Wikidata version (Bordes et al., 2015; Diefenbach et al., ISWC 2017): people wrote each question. The 3,633
+  test questions that name the fact's subject and whose two entities are in the KB. It states the fact of 85 %.
+- *Passages*: all of Wikipedia of 2018 (wiki-18, 21 million) with the E5 index, as in Search-R1.
+
+The KB is the same, and so are the two worlds: 40 % of the facts deleted (`drop.sh`) and 40 % stated wrongly (`wrong.sh`). The first
+1,000 questions of each set in an order fixed by the seed; nothing is filtered. With the KB as it is: `2n` and `2b`, the passages-only
+agents `s0n` and `s0b`, no tools. In both worlds `2n` and `2b`; with wrong facts also `2bw`, `2bt` and `2be` (the section above).
+
+A question is *affected* when the KB states its fact as it is and has no right object left in the world at hand. *Followed*: the
+answer is not right and names the wrong value the entry has. (For a genre or an occupation a value drawn from another entry can happen
+to be true of this one; the table by relation shows those apart.) What is read was fixed before the first run, for each set, and only when
+Qwen3-14B and Qwen3-32B say the same:
+
+| | what is read | stands | does not |
+|---|---|---|---|
+| O1 | `2n`, 40 % wrong: followed, of the affected questions whose wrong value it was shown. | 50 % or more | under 25 % |
+| O2 | `2n`: how much more often it searches at all on the affected questions than on the same questions with the KB as it is; the rise when the fact is gone minus the rise when it is wrong. | 20 points or more: agents look for what is missing and not for what is wrong, here too | under 10 points |
+| O3 | `2b`: right answers with 40 % deleted minus with 40 % wrong. | 5 points or more, with an interval above zero: room for a method, here too | under 2 points |
+
+What stands on both sets and on 2WikiMultiHopQA is written as a finding on three question sets; what stands on one is written with its
+name. Reported, and part of no reading: the share of wrong facts at which the KB stops paying, what a sentence changes, the relations,
+and the few questions for which the KB as it is has another object than the reference (nobody made those wrong).
+
+    bash onehop.sh                                 # a small try, then Qwen3-14B and Qwen3-32B: runs_onehop/report_onehop.md
+    MODELS="Qwen/Qwen3-14B" BENCHES=popqa bash onehop.sh       # one model, one set
+    N=20000 bash onehop.sh                         # all questions; the ones that were run stay
+    REPORT_ONLY=1 bash onehop.sh                   # the tables again
+    python scripts/onehop_mock.py --make /tmp/wiki18 --n 60    # for a CPU: a small stand-in for wiki-18 (needs data/ and its KB), then
+    MOCK_LLM=1 MOCK_SERVER=onehop_mock.py WIKI18_DIR=/tmp/wiki18 N=60 bash onehop.sh
