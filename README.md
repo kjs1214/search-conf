@@ -398,6 +398,38 @@ what the rule costs with the KB as it is, HotpotQA.
     REPORT_ONLY=1 bash why.sh                    # the tables again
     MOCK_LLM=1 MOCK_SERVER=why_mock.py N=60 N_HOTPOT=40 N_THINK=40 bash why.sh    # the pipeline on a CPU, with a scripted agent
 
+## With thinking on, is it won back? (`think.sh`)
+
+With thinking on, Qwen3-14B follows a wrong KB fact far less often (`why.sh`, W2: 74 % of the time without, 18 % with it, `2b`) and
+hardly answers more questions right (50.7 and 54.7 %): it says "unknown" instead, also with the KB as it is (84.0 and 68.7 % right).
+That was seen before this job was written. Three runs were missing to say what it means, on the same first 300 questions with
+thinking on:
+
+- *The ceiling*: `2b` and `2n` with 40 % of the facts deleted. A wrong fact that is found out is a missing one, so no method that
+  decides which source to follow can do better.
+- *Without the offer of "unknown"*: `2bg` is `2b` without the two places where the instruction offers that word, and with "Always
+  give your best answer, even when you are not sure."
+- *Everything a prompt can do at once*: `2bt` (go with the passage) and `2btg` (that, and always answer).
+
+`2bg` and `2btg` also run with thinking off, and `s0b` with it on. The job reads the folders of `drop.sh`, `wrong.sh` and `why.sh`
+and writes only its own (`runs_think`), so it can run next to them.
+
+What is read from the tables was fixed before the first run, only when Qwen3-14B and Qwen3-32B say the same:
+
+| | what is read | | |
+|---|---|---|---|
+| K1 | The room with thinking on: right answers of `2b`, 40 % deleted minus 40 % wrong. | From 5 points, with an interval above zero: a method still has something to win. | Under 2 points: it has not. |
+| K2 | The best of the five prompts with thinking on, 40 % wrong: the share it wins back of the room *without* thinking (`2b`, deleted minus wrong). | Two thirds or more: thinking and a sentence are enough, and no method is needed here. | One third or less: they are not. |
+| K3 | What thinking costs with the KB as it is: `2bg` with thinking on minus `2b` without. | From -3 points up: the cost was the offer to say "unknown". | From -8 down: thinking itself costs. |
+
+The best of five noisy numbers is a little too high, so K2 leans against a need for a method. When the 95 % interval of K2 covers
+one of its two bars, the same runs are made once on 1,000 questions, and that reading counts.
+
+    bash think.sh                                # a small try, then Qwen3-14B and Qwen3-32B, the judge and the tables: runs_think/report_think.md
+    N_THINK=1000 bash why.sh && N_THINK=1000 bash think.sh     # on 1,000 questions; the records that are there stay
+    REPORT_ONLY=1 bash think.sh                  # the tables again
+    MOCK_LLM=1 MOCK_SERVER=think_mock.py N_THINK=40 bash think.sh     # the pipeline on a CPU, with a scripted agent
+
 ## Questions about one fact (`onehop.sh`)
 
 The findings of `wrong.sh` stand on one benchmark: 2WikiMultiHopQA, whose questions were made from Wikidata, with the benchmark's own
