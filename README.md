@@ -466,3 +466,37 @@ and the few questions for which the KB as it is has another object than the refe
     REPORT_ONLY=1 bash onehop.sh                   # the tables again
     python scripts/onehop_mock.py --make /tmp/wiki18 --n 60    # for a CPU: a small stand-in for wiki-18 (needs data/ and its KB), then
     MOCK_LLM=1 MOCK_SERVER=onehop_mock.py WIKI18_DIR=/tmp/wiki18 N=60 bash onehop.sh
+
+## Does the fix carry over? (`onehop_think.sh`)
+
+With 40 % of the KB's facts stated wrongly, the ordinary agent (`2n` without thinking: a tool for the KB, a tool for the passages, no
+word on which to use) loses 40 points on 2WikiMultiHopQA with Qwen3-14B and 31 with Qwen3-32B (300 questions). Two things together
+bring that down to 14 and 17: one tool that hands back the KB's entry and the passages in one answer (`2b`), and thinking on. Each alone
+leaves 26 to 33. `onehop.sh` ran without thinking only. This job runs `2n` and `2b` with thinking on, on the same 1,000 questions of
+PopQA and of SimpleQuestions, with the same KB, as it is and with 40 % of its facts stated wrongly, and the same passages. It reads
+`runs_onehop` and writes only its own folder (`runs_onehop_think`).
+
+*The fall* of an agent: right answers with the KB as it is, minus right answers with 40 % of its facts stated wrongly. *The fix*: `2b`
+with thinking on. What is read was fixed before the first run, for each set, only when Qwen3-14B and Qwen3-32B say the same, and only
+on all 1,000 questions; the table of the first 300 is a look and says so:
+
+| | what is read | | |
+|---|---|---|---|
+| H1 | The fall of the fix, divided by the fall of the ordinary agent. | Up to two thirds, and the interval of the difference above zero: it works here too. | Above five sixths: it does not. |
+| H2 | Right answers with the KB as it is, the fix minus the ordinary agent. | From -3 points up: the fix is free. | Under -5: it has a price. |
+| H3 | The fall of each half alone (`2n` with thinking, `2b` without) minus the fall of the fix. | Both 3 points or more, with intervals above zero: it takes both halves. | One of them under 1 point: that half alone does as much. |
+
+On 2WikiMultiHopQA these are 0.35 and 0.56 (H1), -2.3 and +7.0 (H2), and 12.3 and 19.3 with Qwen3-14B, 10.0 and 15.7 with Qwen3-32B (H3).
+Known when this was written: everything without thinking on both sets, so the fall of the ordinary agent (PopQA 20.8 and 17.0,
+SimpleQuestions 21.7 and 21.8) and of `2b` alone (11.5 and 14.6, 17.6 and 19.5). On PopQA with Qwen3-14B `2b` alone is already under two
+thirds, so there H3 says what thinking adds. Nothing with thinking on had been run on either set.
+
+Thinking runs at the settings of the model card (temperature 0.6, top-p 0.95, top-k 20), everything else greedily, as in `why.sh`: what
+is compared is the mode with its settings. Reported, and part of no reading: on the questions of which the KB states only a wrong value,
+how often the agent followed it, said "unknown" and searched; what the tokens cost; the share of wrong facts from which the fix pays.
+
+    bash onehop_think.sh                           # needs the finished records of onehop.sh: runs_onehop_think/report_onehop_think.md
+    MORE=2ng,2bg,2t bash onehop_think.sh           # afterwards agents that have to answer, and one told to check the KB in the passages
+    REPORT_ONLY=1 bash onehop_think.sh             # the tables again
+    # for a CPU: the two lines of the section above (N=60), then
+    MOCK_LLM=1 MOCK_SERVER=onehop_think_mock.py WIKI18_DIR=/tmp/wiki18 N=60 LOOK=52 bash onehop_think.sh
