@@ -500,3 +500,63 @@ how often the agent followed it, said "unknown" and searched; what the tokens co
     REPORT_ONLY=1 bash onehop_think.sh             # the tables again
     # for a CPU: the two lines of the section above (N=60), then
     MOCK_LLM=1 MOCK_SERVER=onehop_think_mock.py WIKI18_DIR=/tmp/wiki18 N=60 LOOK=52 bash onehop_think.sh
+
+## The council (`council.sh`)
+
+What the jobs above found: with a wrong object in the KB the agent does not go and look, it takes the KB's word, also when a passage with
+the right one is on the same screen (71 to 80 % of the time, 2WikiMultiHopQA, `2b`). Without thinking, an order to go with the passage wins
+back 3 to 7 % of what a wrong KB costs beyond a missing one (`why.sh`). So this job leaves the agent alone and works on the place it
+believes. Under the KB's tool sits a council of three witnesses:
+
+| witness | what it is asked | what it does not see |
+|---|---|---|
+| the KB | its objects under the relation the agent asked for | |
+| the passages | a search of its own for the entity and the relation; the model reads the first three and names the object they give, or says that they do not | the KB's object |
+| the model itself | the same triple, without any source | the KB's object, the passages |
+
+The three are never shown each other's words, because a model that sees both sources goes with the KB most of the time. When the KB and the
+passages agree, the KB's object is handed over. When they do not, the outcome is weighed: how much each witness is worth, whom the third
+one supports, how common the objects are (two that agree on "United States" prove less than two that agree on a name that occurs once), and
+whether the relation can have several objects at all. The KB's place in the answer then shows the KB's object, the object the passages
+give, both, or nothing. What the model itself says is a vote and never put in alone.
+
+*What a witness is worth* is found out before the first question and without an answer key. 600 facts of the KB are picked at random (a
+passage at random, the entity its title names, one of the entity's relations other than its kind and its names), the three are heard on
+each, and where two of them agree they are the key for the third. This is done for each model, each world of the KB and each corpus; no
+question, no reference answer and no list of wrong facts is read (`gaps/council.py`; the report holds the result against the truth, which
+the council never sees). What was heard about a fact is kept and holds for every later question, so the corrected facts are a KB that gets
+better by being used.
+
+`2c` is `2b` with the council underneath, `2cg` is `2bg` (thinking on, has to answer) with it. The agent is told the same words, has the
+same tools and gets answers of the same form. Three sets, the first 300 questions of each, the KB as it is and with 40 % of its facts wrong.
+
+What is read was fixed before the first run:
+
+| | what is read | | |
+|---|---|---|---|
+| C1 | `2c` minus `2b`, both without thinking, 40 % wrong. | From +5 points, with an interval above zero: the council helps. | Under +2: it does not. |
+| | The same with the KB as it is. | From -2: it is free. | Under -5: it has a price. |
+| C2 | Go or stop. `2c` without thinking against `2bg` with thinking, the best agent so far that is not told which source is right. Six cells: three sets, two models. | Go: with 40 % wrong four cells or more at +3 or above and none at -3 or below, and with the KB as it is four or more at -2 or above. | Anything else: stop. The method is given up and the findings are written up as they are. |
+| C3 | Of the facts the agents asked for, the share that is wrong in the KB (40 % wrong) and the share that is wrong after the council. | Up to half: the KB is repaired by being used. | Above half: it is not. |
+| | With the KB as it is: facts that are lost or replaced. | At most 3 %: fine. | |
+| C4 | Does it help an agent that thinks, too? `2cg` minus `2bg`, the same six cells, 40 % wrong. | Four cells or more at +3 or above and none at -3 or below: yes. | Anything else: no. |
+
+The thresholds of C2 were written down on 31 December, before a line of the council was; the rest on 1 January, before it was run. Known
+then: everything above, and an estimate for a tool that hides what the passages contradict, from the records with deleted facts
+(2WikiMultiHopQA, no thinking, 40 % wrong: 64 to 71 % with Qwen3-14B and 62 to 69 % with Qwen3-32B; `2bg` with thinking has 60.0 and 68.3).
+
+Reported, and part of no reading: the questions whose fact is wrong in the KB next to the others; what the audit says the KB is worth, next
+to the truth; how the agents' requests found their relation; what the witnesses cost. At the end come three councils that lack a part, on
+the same statements of the witnesses:
+
+| | the council without | what it does |
+|---|---|---|
+| `2ct` | agreement | always goes by the passages (the rule that fits a world in which they are always right) |
+| `2cv` | the audit | counts heads: two against one, and where no two agree the KB's object stays |
+| `2ch` | the correction | hides an object that does not hold and puts nothing in its place |
+
+    bash council.sh                      # reads runs_drop, runs_why, runs_think, runs_onehop, runs_onehop_think: runs_council/report_council.md
+    THINK= MORE= bash council.sh         # only the council without thinking (C1, C3)
+    REPORT_ONLY=1 bash council.sh        # the tables again
+    # for a CPU: the two lines of "Questions about one fact" (N=60) and onehop_think.sh, then
+    MOCK_LLM=1 MOCK_SERVER=council_mock.py WIKI18_DIR=/tmp/wiki18 FIRST=40 AUDIT=200 bash council.sh
