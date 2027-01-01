@@ -611,6 +611,23 @@ What is read was fixed after the first council had been run on the first 300 que
 | E3 | The KB as it is: the score of `2d` minus that of `2b` without thinking: the same words, no council. Six cells. | A mean from -2 and none under -6: it has no price. |
 | E4 | Part of no go. The score of `2do` minus that of `2b` with thinking, both worlds, twelve cells. | A mean from -2 and none under -10: as good. |
 
+*What came out with Qwen3-14B* (1 January 2027): E1 -15.6, E3 +2.0, -10.7 and -7.0. Both need every model, so the answer is no go, whatever
+Qwen3-32B does. Against the same agent without a council it won 23.8, 2.0 and 8.7 points of the score with 40 % wrong. The agent that
+thinks is ahead on 2WikiMultiHopQA because of the questions that compare two things, where it is 40 points ahead with the KB as it is, too;
+on the chain questions the two are 4 points apart. Filling gaps cost points on both one-fact sets, and deleting won back as much as correcting.
+
+That leaves one question, and it was fixed that evening, before any agent had thought over an entry the council had been at:
+
+| | what is read | |
+|---|---|---|
+| E5 | Does the council add anything to thinking? `2dn`, which corrects and fills no gap, minus `2b`; both think and are told the same words. Six cells each. | 40 % wrong: a mean from +3 with its interval above 0, none under -6. The KB as it is: a mean from -2, none under -6. And 40 % wrong, against `2bx`, which thinks and is shown ten passages a find: a mean above 0 with its interval. All of it: it adds to thinking, and questions nobody has looked at decide. Otherwise it does not. |
+| E6 | E5 word for word, and neither thinks. Fixed on 2 January 2027, before any result of E5, of `2bx` without thinking or of Qwen3-32B over this council. With Qwen3-14B the first two parts were known: 17.8, 8.7 and 12.3 points with 40 % wrong, and -1.6, -2.7 and -2.0 with the KB as it is. | As E5. |
+
+E1 held an agent without thinking against one that thinks. E5 and E6 hold an agent only against itself: neither thinks, or both do. That E1 and E3 failed
+stays part of the result.
+
+    THINK=2dn,2dx,2bx MORE=2bx bash council2.sh    # E5 and E6: what is there already is not run again. 2dx is printed next to 2dn and read for nothing
+
 E2 to E4 go by the mean because one cell says little: with 300 questions the interval between two different agents is about 9 points to
 each side, and about 5 between the same agent with and without a council (worked out from the intervals of the first council's run).
 Asking every cell for -2 or -3 would turn away, two times out of three, a method that is exactly as good as its rival. As they stand, E2
@@ -637,8 +654,8 @@ Against helping ourselves to a good result:
   everything but the question taken out of its record (the answer, the facts it needs, its type) and without what the KB knows about itself.
   Every text that is put to the model has to be the same both times, letter by letter; otherwise the job stops.
 - The rule the first council failed (C2: right answers alone, the chain questions, and only the opponent has to answer) is printed next to E1 to E3, with `2d` in its place.
-- The opponent is shown three passages a find, as the agent of `2d` is, but the council reads up to eleven. `2bx` (`REST=1`) is the opponent
-  that is shown ten.
+- The opponent is shown three passages a find, as the agent of `2d` is, but the council reads up to eleven. `2bx` is the opponent that is
+  shown ten: with thinking (`REST=1`, or `THINK=2bx`) and without (`MORE=2bx`).
 - The model's own memory is one of the witnesses. So there is a table of only those questions the model gets wrong when it is asked without any source.
 - Dates are told from names by the words of the request alone, not by the relations of a benchmark.
 - What no code can take out: in this world the passages are never made wrong, and that suits a council that reads them. It has to be run
@@ -647,7 +664,8 @@ Against helping ourselves to a good result:
 Reported as well, and part of no reading: what became of the facts the questions need, one by one, under the first and the second council;
 what was put into the gaps; how the hearings ended; the score by the type of the question; and the parts one by one (`REST=1`): filling
 alone (`2df`), without hearing both sides (`2dh`), without the second look (`2d1`), with one number for each witness (`2dk`), without
-saying what is not certain (`2dq`), the KB alone with no council (`2no`), and `2d` with an agent that thinks.
+saying what is not certain (`2dq`), the KB alone with no council (`2no`), and `2d` with an agent that thinks. (Until version 9.1 the tables
+"by what the KB holds" counted the questions of PopQA and SimpleQuestions whose fact the KB never had among those it has. No reading used them.)
 
     bash council2.sh                     # the second council on the first 300 questions. Writes runs_council2/report_council2.md
     FIRST=1000 bash council2.sh          # all 1,000; the tables of the others stand apart
@@ -656,3 +674,43 @@ saying what is not certain (`2dq`), the KB alone with no council (`2no`), and `2
     NEEDED_ONLY=1 bash council2.sh       # what the first council made of the needed facts (no GPU, two minutes)
     # for a CPU, after the lines of council.sh
     MOCK_LLM=1 MOCK_SERVER=council2_mock.py WIKI18_DIR=/tmp/wiki18 FIRST=40 AUDIT=200 bash council2.sh
+
+## MuSiQue, and more damage (`more.sh`)
+
+Three things were still open after `wrong.sh`, `onehop.sh` and `wrong_all.sh`: only one set of questions that need two facts has both of
+them in the KB; the one-fact sets were run at 40 % alone, so the share at which a KB stops paying off was read off a straight line from
+0 to 40 %; and on every type of question the KB was only stated wrongly, never thinned. `more.sh` runs what is missing, and reads the rest
+from the folders of the other jobs (`runs_onehop`, `runs_wrong_all`), which it never writes. What is not there for a model it runs itself,
+so for a new model `MODELS=... bash more.sh` is enough.
+
+- *MuSiQue* (Trivedi et al., TACL 2022): people wrote the question that puts two single facts together. The 552 questions, of its training
+  and development set, whose two facts are written down and stated by the KB as it is (`scripts/musique_data.py`). All of Wikipedia is
+  searched. The KB as it is, and with 20, 40 and 60 % of its facts deleted or stated wrongly; at the end `2b` with Qwen3's thinking on.
+- *PopQA and SimpleQuestions*: the same shares; the KB as it is and 40 % come from `onehop.sh`.
+- *Every type of question* of 2WikiMultiHopQA (1,000) and HotpotQA (500), the questions `wrong_all.sh` ran: 40 % of the facts deleted.
+
+The same facts are deleted or wrong as in every other job. The agents are `2n` and `2b`, and without the KB `s0n` and `s0b`. A question is
+*affected* when the KB as it is states what it needs and no right object is left for the fact (MuSiQue: for one of its two). For the second
+fact of a MuSiQue question every object that the KB as it is has under the relation is right. *Followed* on MuSiQue is what it is on
+2WikiMultiHopQA: of the facts that have only a wrong value the first is looked at; the answer is not right, and the agent looked up the
+wrong bridge, gave an answer the KB has for that bridge, or gave the wrong value as the answer. No passage is given for a MuSiQue fact, so
+a passage counts as stating it when it names the fact's subject and a right object, as in `onehop.sh`.
+
+What is read from the tables was fixed before the first run of each part (N6 was added when the results of `wrong_all.sh` were known, and
+none with deleted facts), and only when Qwen3-14B and Qwen3-32B say the same:
+
+| | what is read | stands | does not |
+|---|---|---|---|
+| N1 | MuSiQue, `2n`, 40 %: how much more often it searches at all on the affected questions than with the KB as it is; the rise when the fact is gone minus the rise when it is wrong. | 20 points or more | under 10 |
+| N2 | MuSiQue, `2n`, 40 % wrong: followed, of the affected questions whose wrong value it was shown. | 50 % or more | under 25 % |
+| N3 | MuSiQue, `2b`, 40 % wrong: followed, of the affected questions with both the wrong value and a passage that states the right one on the screen. | 25 % or more | under 10 % |
+| N4 | MuSiQue, `2b`: right answers with 40 % deleted minus with 40 % wrong. | 5 points or more, the interval above zero | under 2 |
+| N5 | The KB with 60 % of its facts damaged against no KB, three sets and two models, for each agent. Wrong: worse than none in at least 5 of the 6 cells, with the interval below zero, and "a wrong KB is worse than none" is written for that agent on these sets. Deleted: better than none in at least 5 of 6, and "a thinned KB still pays" is written. | as said | the cells are reported one by one, with the share at which the KB stops paying |
+| N6 | 2WikiMultiHopQA, every type, 40 %: wrong minus deleted below zero, and the thinned KB over no KB above zero, each with its interval, in all four cells (two agents, two models). | as said | the cells are reported |
+
+    bash more.sh                                 # a small try, then Qwen3-14B and Qwen3-32B: runs_more/report_more.md
+    MODELS="Qwen/Qwen3-14B" LOG_DIR=$PWD/logs/more_a bash more.sh    # one model a job; start the second ten minutes after the first
+    LEVELS="40 60" bash more.sh                  # without 20 %; BENCHES=musique: one set; THINK= bash more.sh: without the thinking
+    REPORT_ONLY=1 bash more.sh                   # the tables again
+    python scripts/more_mock.py --make /tmp/wiki18 --n 60    # for a CPU: a small stand-in for wiki-18 (needs data_musique), then
+    MOCK_LLM=1 MOCK_SERVER=more_mock.py WIKI18_DIR=/tmp/wiki18 N=60 N_MUSIQUE=60 N_2WIKI_ALL=80 N_HOTPOT_ALL=40 bash more.sh

@@ -23,6 +23,16 @@ Part of no go: the rule the first council was held to (C2, right answers only, a
 2dg, which has to answer, against 2bg with thinking, which has to as well; the questions the model cannot answer alone; and
 E4  2do, whose agent does not think and is shown only the KB's part (the council reads the passages), minus 2b, which thinks and sees both.
     The score, two worlds, six cells each: as good when the mean of the twelve is from -2 and none is under -10
+Fixed on the evening of 1 January 2027, when the tables of Qwen3-14B without thinking were known (E1 and E3 had failed there, so E1 to E3 cannot say
+go any more) and before any agent had thought over an entry the council had been at:
+E5  does the council add anything to thinking? 2dn and 2b, both think and are told the same words (THINK=2d,2dn,2bx). 2dn, which corrects and fills no gap,
+    because filling had cost both one-fact sets points. 40 % wrong: the mean of the six differences in the score from +3, its interval above 0, and none
+    under -6; the KB as it is: the mean from -2 and none under -6; and 40 % wrong, against 2bx (it thinks, too, and is shown ten passages a find): the
+    mean above 0 with its interval, or more text would do. All of it: it adds to thinking, and questions nobody has looked at decide. Otherwise it does not
+Fixed on 2 January 2027, 00:47, before any result of E5, of 2bx without thinking or of Qwen3-32B over this council. From here on an agent is held only
+against the same agent: neither thinks, or both do
+E6  E5 word for word, and neither thinks. (Known by then: with Qwen3-14B 2dn is 17.8, 8.7 and 12.3 points above 2b with 40 % wrong, and 1.6, 2.7 and 2.0
+    below it with the KB as it is.)
 """
 import argparse
 import json
@@ -45,6 +55,8 @@ P, W = "p00", "w40"
 MINE, SCREEN, MUST = ("2d", False), ("2do", False), ("2dg", False)
 SAME, THINKER = ("2b", False), ("2b", True)                 # told the same words as 2d, no council: without and with thinking
 FORCED, WIDE, FIRST = ("2bg", True), ("2bx", True), ("2c", False)    # has to answer; is shown ten passages a find; the first council
+OVER = ("2dn", True)                                         # E5: the council that corrects, under an agent that thinks
+MORE_TEXT = ("2bx", False)                                  # E6: no thinking and no council, ten passages a find
 CHAIN, OTHERS, EVERY = "2wiki", "2wiki_cmp", "2wiki_full"   # the chain questions, the other types, both together
 MAIN = (EVERY, "popqa", "simpleq")
 OTHERS_OF = 0.835                                           # other types for each chain question: 2,262 and 2,710 in the development half
@@ -55,7 +67,7 @@ R.NAMES.update({"2d": "THE SECOND COUNCIL (2d)", "2c": "the first council (2c)",
                 "2d1": "2d without the second look (2d1)", "2dk": "2d, one worth for each witness (2dk)", "2dq": "2d that does not say when it is not certain (2dq)",
                 "2dx": "2d that only takes out what is wrong (2dx)"})
 PARTS = ("2dx", "2dn", "2do", "2df", "2dh", "2d1", "2dk", "2dq")
-R.CELLS = (("2n", False), SAME, THINKER, WIDE, ("2bg", False), FORCED, FIRST, ("2cg", True), MINE, ("2d", True), MUST, *((c, False) for c in PARTS), ("2no", False))
+R.CELLS = (("2n", False), SAME, MORE_TEXT, THINKER, WIDE, ("2bg", False), FORCED, FIRST, ("2cg", True), MINE, ("2d", True), OVER, ("2dx", True), MUST, *((c, False) for c in PARTS), ("2no", False))
 R.MINE = MINE
 STATES = {P: ("there", "missing"), W: ("wrong", "missing", "beside", "right")}
 SAYS = {"there": "every fact it needs is in the KB", "missing": "a fact it needs is not in the KB", "wrong": "the KB states another object for a fact it needs",
@@ -153,7 +165,7 @@ def by_type(q, models):
     kind = np.array([q.data[x].get("group") or f"chain, {q.data[x]['type']}" for x in q.qids])
     rows = []
     for m in models:
-        for c in (SAME, THINKER, MINE):
+        for c in (SAME, THINKER, MINE, OVER, ("2d", True)):
             if q.there(m, c):
                 rows.append([m, R.NAMES[c[0]], "on" if c[1] else "off"] + [f"{rates(marks(q, m, W, c)[kind == k])[3]} / {rates(marks(q, m, P, c)[kind == k])[3]}" for k in sorted(set(kind))])
     return [] if not rows else [f"{title(q)}, the score by the type of the question: 40 % wrong / the KB as it is (questions):", ""] + table(
@@ -173,7 +185,7 @@ def states(q, f):
         now = lambda x: f["has"][x][j]
         gone = lambda x: "0" in f["has"][x][i]
     else:
-        now, gone = lambda x: (f["has"][x] or {}).get("w40", ""), lambda x: not f["has"][x]
+        now, gone = lambda x: (f["has"][x] or {}).get("w40", ""), lambda x: not (f["has"][x] or {}).get("w40")      # "": the KB as it is does not have it either
     w = ["wrong" if "x" in now(x) else "missing" if gone(x) else "beside" if "b" in now(x) else "right" for x in q.qids]
     return {P: np.array(["missing" if gone(x) else "there" for x in q.qids]), W: np.array(w)}
 
@@ -194,14 +206,47 @@ def by_state(q, models, st):
     return L
 
 
+def on_off(qs, models):
+    """The council under an agent next to the same agent without one: neither thinks, or both do."""
+    L = []
+    for text, value, sign in (("right answers (%)", lambda q, m, w, c: q.right[(m, w, *c)], ""), ("the score, right minus wrong", marks, "+")):
+        rows = []
+        for q in qs:
+            for m in models:
+                for x in (False, True):
+                    if not q.there(m, ("2b", x)) or not any(q.there(m, (c, x)) for c in ("2dn", "2dx")):
+                        continue
+                    line = [title(q), m, "on" if x else "off"]
+                    for w in (W, P):
+                        plain = value(q, m, w, ("2b", x))
+                        line.append(f"{100 * np.nanmean(plain):{sign}.1f}")
+                        for c in ("2dn", "2dx", "2bx")[:3 if w == W else 2]:
+                            if q.there(m, (c, x)):
+                                v = value(q, m, w, (c, x))
+                                line += [f"{100 * np.nanmean(v):{sign}.1f}", ci(q.points(100 * (v - plain)))]
+                            else:
+                                line += ["-", "-"]
+                    rows.append(line)
+        if rows:
+            L += [f"The same agent with and without the council: neither thinks (off), or both do (on); {text}:", ""] + table(
+                ["set", "model", "thinking", "40 % WRONG: no council (2b)", "it corrects (2dn)", "minus 2b", "it only takes out (2dx)", "minus 2b", "no council, ten passages a find (2bx)", "minus 2b",
+                 "KB AS IT IS: no council (2b)", "it corrects (2dn)", "minus 2b", "it only takes out (2dx)", "minus 2b"], rows)
+    return L
+
+
 def readings(qs, models, chain, what="the first questions"):
     """E1 to E4, and what is printed beside them. qs: the sets that are read; chain: the chain questions, for the first council's rule."""
     have = lambda a, b: [(q, m) for q in qs for m in models if q.there(m, a) and q.there(m, b)]
-    L, at = [], {}
+    L, at = on_off(qs, models), {}
     for k, a, b, text in (("thinker", MINE, THINKER, "The second council without thinking (2d) minus the agent that thinks (2b); both may say \"unknown\":"),
                           ("plain", MINE, SAME, "The second council minus the same agent, told the same words, without a council (2b), no thinking:"),
                           ("wide", MINE, WIDE, "The second council minus the thinking agent that is shown ten passages a find, about as much text as the council reads (2bx):"),
-                          ("screen", SCREEN, THINKER, "An agent that does not think and sees only the KB's part, the council under it (2do), minus the one that thinks and sees both (2b):")):
+                          ("screen", SCREEN, THINKER, "An agent that does not think and sees only the KB's part, the council under it (2do), minus the one that thinks and sees both (2b):"),
+                          ("over", OVER, THINKER, "Both think: over the council that corrects and fills no gap (2dn) minus without a council (2b):"),
+                          ("over text", OVER, WIDE, "Both think: over that council (2dn) minus without one and shown ten passages a find (2bx):"),
+                          ("over 2d", ("2d", True), THINKER, "Both think: over the whole council (2d) minus without a council (2b):"),
+                          ("under", ("2dn", False), SAME, "Neither thinks: over the council that corrects and fills no gap (2dn) minus without a council (2b):"),
+                          ("under text", ("2dn", False), MORE_TEXT, "Neither thinks: over that council (2dn) minus without one and shown ten passages a find (2bx):")):
         rows = []
         for q, m in have(a, b):
             d = {w: duel(q, m, w, a, b) for w in (W, P)}
@@ -238,6 +283,16 @@ def readings(qs, models, chain, what="the first questions"):
     if screen:
         L += [f"E4  (part of no go) the KB's part alone, without thinking, against thinking and seeing both: {len(screen)} cells, {mean(c4, SCREEN, THINKER)}, the lowest {min(screen):+.1f} -> "
               + word(screen, 12, from_mean(screen, -10), "as good", "not as good") + " (a mean from -2, none under -10)", ""]
+    for tag, over, plain, wide, k, kw, text in (("E5", OVER, THINKER, WIDE, "over", "over text", "both think"), ("E6", ("2dn", False), SAME, MORE_TEXT, "under", "under text", "neither thinks")):
+        c7, c8, c9 = cells(over, plain, (W,), MAIN), cells(over, plain, (P,), MAIN), cells(over, wide, (W,), MAIN)
+        if not c7:
+            continue
+        x, y, m7, m9 = of(k, c7), of(k, c8), mean_of(c7, over, plain), mean_of(c9, over, wide) if c9 else None
+        yes = m7[0] >= 3 and m7[1] > 0 and min(x) >= -6 and np.mean(y) >= -2 and min(y) >= -6 and m9 is not None and m9[1] > 0
+        done = len(x) == 6 and len(c9) == 6
+        L += [f"{tag}  does the council raise the same agent ({text}; 2dn minus 2b): 40 % wrong {show(x)}; mean {ci(m7)} (from +3, above 0, none under -6)   |   the KB as it is {show(y)}; "
+              f"{mean(c8, over, plain)} (from -2, none under -6)   |   40 % wrong, against ten passages a find (2bx) {show(of(kw, c9))}; {mean(c9, over, wide)} (above 0) -> "
+              + (("it does" if yes else "it does not") if done else f"open, {len(x)} of 6 cells so far, {len(c9)} of 6 against 2bx"), ""]
     # right answers only: both have to answer; and the rule of the first council
     rows, means = [], []
     for q, m in have(MUST, FORCED):
@@ -260,7 +315,7 @@ def readings(qs, models, chain, what="the first questions"):
 def won_back(qs, models):
     """What wrong facts cost the agent that is shown both, how much of it each remedy wins back, and what the remedy costs when nothing is wrong."""
     remedies = ((THINKER, "the agent thinks (2b)"), (("2dx", False), "wrong objects are only taken out (2dx)"), (("2dn", False), "they are corrected (2dn)"),
-                (MINE, "corrected, and gaps filled (2d)"), (("2d", True), "2d, and the agent thinks"))
+                (MINE, "corrected, and gaps filled (2d)"), (OVER, "2dn, and the agent thinks"), (("2d", True), "2d, and the agent thinks"))
     tables = []
     for text, value in (("by the score (right minus wrong)", marks), ("by right answers alone", lambda q, m, w, c: q.right[(m, w, *c)])):
         rows = []
@@ -327,7 +382,7 @@ def screens(sets, roots, models):
     rows, strict = [], []
     for q in sets:
         for m in models:
-            for c in (SAME, THINKER, FORCED, WIDE, MINE, MUST, SCREEN):
+            for c in (SAME, MORE_TEXT, THINKER, FORCED, WIDE, MINE, MUST, SCREEN, OVER, ("2d", True)):
                 if not q.there(m, c):
                     continue
                 got = {w: episodes(q, roots, m, w, c) for w in (P, W)}
@@ -348,7 +403,7 @@ def parts(qs, models):
     rows = []
     for q in qs:
         for m in models:
-            pairs = [("2d minus " + R.NAMES[c], MINE, (c, False)) for c in PARTS] + [("both think: 2d minus 2b", ("2d", True), THINKER)]
+            pairs = [("2d minus " + R.NAMES[c], MINE, (c, False)) for c in PARTS] + [(f"both think: {c} minus 2b", (c, True), THINKER) for c in ("2dn", "2dx", "2d")]
             for text, x, y in pairs:
                 if q.there(m, x) and q.there(m, y):
                     d = {w: duel(q, m, w, x, y) for w in (W, P)}
@@ -539,7 +594,7 @@ class Facts:
 
     # ---- every fact the agents asked for
     def all_facts(self, models):
-        worth, ends, heard, looks, fooled = [], [], [], [], []
+        worth, ends, heard, looks, fooled, twins = [], [], [], [], [], []
         true = None
         for corpus in ("own", "wiki18"):
             for w in (W, P):
@@ -548,7 +603,7 @@ class Facts:
                     if not test:
                         continue
                     true, now = self.world(P), self.world(w)
-                    n, h, k, sound = Counter(), Counter(), Counter(), []
+                    n, h, k, sound, pair = Counter(), Counter(), Counter(), [], Counter()
                     for (row, rel), (r, did) in out.items():
                         good = set(true.objects(row, rel))
                         bad = any(o not in good for o in now.objects(row, rel))
@@ -562,9 +617,13 @@ class Facts:
                         if r["replies"]["H"]:
                             h[bad, r["ruling"]] += 1
                         k[bad, r["look"] if r["said"] else 0] += 1
+                        if r["said"] and now.objects(row, rel) and not any(o in good for o in now.objects(row, rel)) and self.named(r, good):
+                            pair[bool(r["kt"])] += 1
                     where = [{"own": "2WikiMultiHopQA", "wiki18": "PopQA, SimpleQuestions"}[corpus], "40 % wrong" if w == W else "as it is", m]
                     t, c = test["trust"], test["keys"]
                     worth.append(where + [f"{t['K']:.2f} ({c['K']})", f"{np.mean(sound):.2f}" if sound else "-", f"{t['T']:.2f} ({c['T']})", f"{t['M']:.2f} ({c['M']})"])
+                    if pair:
+                        twins.append(where + [f"{sum(pair.values()):,}", f"{100 * pair[True] / sum(pair.values()):.1f}"])
                     for b in (True, False):
                         total = sum(v for (x, _), v in n.items() if x == b)
                         if total:
@@ -589,6 +648,9 @@ class Facts:
                 ["", "KB", "model", "the KB's objects are", "facts", "stood by its word", "went over to the KB's", "said both", "said neither", "gave no clear reply"], heard)
             L += ["The reader found an object (audit and questions together, %)", ""] + table(
                 ["", "KB", "model", "the KB's objects are", "facts", "in the first look", "in the second", "in neither"], looks)
+        if twins:
+            L += ["The KB has only wrong objects and the reader named the true one (audit and questions together): how often the model took the two for the same, so that the KB's stayed", ""] + table(
+                ["", "KB", "model", "facts", "taken for the same (%)"], twins)
         if fooled:
             L += ["Facts of the audit that are wrong in the KB and passed for right there, because a witness agreed with the KB:", "", *fooled, ""]
         return L
