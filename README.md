@@ -564,3 +564,95 @@ statements of the witnesses:
     REPORT_ONLY=1 bash council.sh        # the tables again
     # for a CPU: the two lines of "Questions about one fact" (N=60) and onehop_think.sh, then
     MOCK_LLM=1 MOCK_SERVER=council_mock.py WIKI18_DIR=/tmp/wiki18 FIRST=40 AUDIT=200 bash council.sh
+
+
+## The second council (`council2.sh`)
+
+The first council stopped at C2 (1 January 2027, the first 300 questions of each set): with 40 % of the KB wrong it was level with the agent
+that thinks (-0.3 points on average over six cells, one at +5.3, one at -5.0), and 2.8 points better with the KB as it is. Against the same
+agent without a council it won 2 to 16 points, and with the KB as it is it cost 1 point at most. Counted with the wrong answers the
+picture is less kind: when both may say "unknown" (`2c` without thinking, `2b` with it), the council had 4.3 points more right answers and
+6.0 points more wrong ones. Its records show where it was lost, and the second council (`2d`, `gaps/council2.py`) changes these places:
+
+| what happened | what it does now |
+|---|---|
+| Many questions need a fact the KB does not have (44 % of the first 300 chain questions of 2WikiMultiHopQA, 16 % of PopQA, 14 % of SimpleQuestions). Nothing was done there. | *A gap is filled*: when no relation of the entry gives what was asked for, or the KB does not know the entity, the object the passages give is put in as a fact. |
+| When the first three passages did not say it, the KB's object stood, right or wrong. | *A second look*: the entity's own page and the next passages of the same search. |
+| The model's own, wrong memory could outvote a passage that was right; the KB's object was then hidden and nothing was put in. | *The likelier object is shown*: an object stands as a fact when it is more likely right than not. |
+| When nobody could tell, the KB's object was left as it was, or hidden, without a word. | *It says so*: no object stands as a fact, and a line says what the sources name, the likeliest first: "(not certain: director. The sources disagree; one of them says A, another B)". When no source says what was asked for: "(not known: director. No source says it)". Whoever reads that may say that he does not know. |
+| The reader's word was taken as it came. | *Both sides are heard*: when the passages name another object than the KB, a search is made for the KB's object too, and the reader is asked which of the two the passages bear out. It is not told who said which; it can stand by its word, take it back, or say that both are right. |
+| One number said how much a witness is worth. | The KB and the passages are weighed relation by relation, the model by how well known the entity is; a kind of fact with few keys is pulled towards the overall number. |
+
+What a witness is worth is still found out before the first question and without an answer key. No question, no reference answer and no
+list of wrong facts is read by the council.
+
+**What counts.** An answer is right, "unknown" or wrong, and the score is the right answers minus the wrong ones, in % of the questions: saying
+"unknown" costs nothing and earns nothing, a wrong answer costs as much as a right one earns (the truthfulness score of the CRAG benchmark,
+Yang et al., 2024). `2d` is told the words of `2b`, as its opponents are: it may say "unknown". `2dg` is the same council with the
+words of `2bg`, which always has to answer; there right answers alone are compared.
+
+**Which questions.** 2WikiMultiHopQA is read on every type of question. The jobs before ran the chain questions alone (54 % of its development
+set), because only there is it written which facts a question needs; `2wiki_cmp` has the others (comparison, bridge_comparison), as many
+as belong to so many chains (251 to 300), and the report puts the two together. PopQA is a
+sample of all its 14,267 questions; SimpleQuestions of the 3,633 that ask for the object of a fact and whose two entities the KB knows (663
+are left out, most of them ask for a gender).
+
+`BENCHES=musique` is a second set of questions that need two facts, and no one has looked at any of them: the 552 questions of MuSiQue (97
+of the development set, 455 of the training set; nothing is trained here) whose two facts are both in the KB, joined by the same entity
+(`scripts/musique_data.py`). People wrote these questions, and they have many more relations than 2WikiMultiHopQA. It is no part of E1 to
+E3; it is for the time after them, and it is read as E1 is.
+
+What is read was fixed after the first council had been run on the first 300 questions and before the second one was:
+
+| | what is read | |
+|---|---|---|
+| E1 | 2WikiMultiHopQA, every type, 40 % wrong: the score of `2d` minus that of `2b` with thinking, which is told the same words. | From +3 points with both models: better. |
+| E2 | PopQA and SimpleQuestions, one fact, 40 % wrong: the same, four cells. | A mean from -2 and none under -10: not worse. |
+| E3 | The KB as it is: the score of `2d` minus that of `2b` without thinking: the same words, no council. Six cells. | A mean from -2 and none under -6: it has no price. |
+| E4 | Part of no go. The score of `2do` minus that of `2b` with thinking, both worlds, twelve cells. | A mean from -2 and none under -10: as good. |
+
+E2 to E4 go by the mean because one cell says little: with 300 questions the interval between two different agents is about 9 points to
+each side, and about 5 between the same agent with and without a council (worked out from the intervals of the first council's run).
+Asking every cell for -2 or -3 would turn away, two times out of three, a method that is exactly as good as its rival. As they stand, E2
+lets such a method pass three times out of four and E3 nine times out of ten; one that is 5 points worse passes E2 one time in seven.
+
+E1 asks for more than E2 because there is more room in a question of several facts. On the questions about one fact there is little: if every
+wrong fact were found out, that would bring the thinking agent 3 points of the whole score on PopQA and nothing on SimpleQuestions. E1, E2
+and E3 together: go. The first 300 chain questions and the first 300 of PopQA and SimpleQuestions are the ones this version was made on,
+so they only say whether it is worth going on. What counts are the same readings on questions nobody has looked at: `FIRST=1000` runs
+them, with the opponents where they are missing, and prints their tables apart.
+
+Is it enough to delete? `2dx` is the same council that only takes out what it holds for wrong and puts nothing in; `2dn` puts the right
+object in its place and leaves gaps alone; `2d` does both. The report says for each of them, and for thinking, how much of what the wrong
+facts cost is won back, and what the remedy costs when nothing is wrong. From the earlier runs the ceiling of deleting is known, by right
+answers: with as many facts simply gone as were wrong, 41 to 77 % of the loss does not arise (mean 64 %, three sets, two models).
+
+`2do` has the same council, and its agent is shown only the KB's part of a find: the passages are read under the tool, in short questions of
+their own, and the agent never sees one. Its opponent thinks before every turn and sees both. If the two are level, the KB that the council
+keeps in order is worth as much as thinking and reading everything.
+
+Against helping ourselves to a good result:
+
+- Before anything is run, `scripts/council2_blind.py` lets a scripted model answer a few questions of every set twice, the second time with
+  everything but the question taken out of its record (the answer, the facts it needs, its type) and without what the KB knows about itself.
+  Every text that is put to the model has to be the same both times, letter by letter; otherwise the job stops.
+- The rule the first council failed (C2: right answers alone, the chain questions, and only the opponent has to answer) is printed next to E1 to E3, with `2d` in its place.
+- The opponent is shown three passages a find, as the agent of `2d` is, but the council reads up to eleven. `2bx` (`REST=1`) is the opponent
+  that is shown ten.
+- The model's own memory is one of the witnesses. So there is a table of only those questions the model gets wrong when it is asked without any source.
+- Dates are told from names by the words of the request alone, not by the relations of a benchmark.
+- What no code can take out: in this world the passages are never made wrong, and that suits a council that reads them. It has to be run
+  in the world with wrong passages, too, before anything is claimed for it.
+
+Reported as well, and part of no reading: what became of the facts the questions need, one by one, under the first and the second council;
+what was put into the gaps; how the hearings ended; the score by the type of the question; and the parts one by one (`REST=1`): filling
+alone (`2df`), without hearing both sides (`2dh`), without the second look (`2d1`), with one number for each witness (`2dk`), without
+saying what is not certain (`2dq`), the KB alone with no council (`2no`), and `2d` with an agent that thinks.
+
+    bash council2.sh                     # the second council on the first 300 questions. Writes runs_council2/report_council2.md
+    FIRST=1000 bash council2.sh          # all 1,000; the tables of the others stand apart
+    REST=1 bash council2.sh              # the parts one by one
+    BENCHES=musique FIRST=552 bash council2.sh     # the questions of MuSiQue
+    NEEDED_ONLY=1 bash council2.sh       # what the first council made of the needed facts (no GPU, two minutes)
+    # for a CPU, after the lines of council.sh
+    MOCK_LLM=1 MOCK_SERVER=council2_mock.py WIKI18_DIR=/tmp/wiki18 FIRST=40 AUDIT=200 bash council2.sh
