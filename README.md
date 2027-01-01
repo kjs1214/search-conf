@@ -545,9 +545,13 @@ The thresholds of C2 were written down on 31 December, before a line of the coun
 then: everything above, and an estimate for a tool that hides what the passages contradict, from the records with deleted facts
 (2WikiMultiHopQA, no thinking, 40 % wrong: 64 to 71 % with Qwen3-14B and 62 to 69 % with Qwen3-32B; `2bg` with thinking has 60.0 and 68.3).
 
+The job runs the two sides of C2 one after the other, model by model: the method (`2c`), then its opponent (`2bg`) where the other jobs have
+no answers of it (2WikiMultiHopQA has them from `think.sh`). After each model come the tables, and last the two side by side. That
+decides; `REST=1` goes on with `2cg` (C4) and the three councils below.
+
 Reported, and part of no reading: the questions whose fact is wrong in the KB next to the others; what the audit says the KB is worth, next
-to the truth; how the agents' requests found their relation; what the witnesses cost. At the end come three councils that lack a part, on
-the same statements of the witnesses:
+to the truth; how the agents' requests found their relation; what the witnesses cost; and three councils that lack a part, on the same
+statements of the witnesses:
 
 | | the council without | what it does |
 |---|---|---|
@@ -555,8 +559,8 @@ the same statements of the witnesses:
 | `2cv` | the audit | counts heads: two against one, and where no two agree the KB's object stays |
 | `2ch` | the correction | hides an object that does not hold and puts nothing in its place |
 
-    bash council.sh                      # reads runs_drop, runs_why, runs_think, runs_onehop, runs_onehop_think: runs_council/report_council.md
-    THINK= MORE= bash council.sh         # only the council without thinking (C1, C3)
+    bash council.sh                      # the method and its opponent: C1, C2, C3. Writes runs_council/report_council.md
+    REST=1 bash council.sh               # the same, then 2cg (C4) and the three councils that lack a part
     REPORT_ONLY=1 bash council.sh        # the tables again
     # for a CPU: the two lines of "Questions about one fact" (N=60) and onehop_think.sh, then
     MOCK_LLM=1 MOCK_SERVER=council_mock.py WIKI18_DIR=/tmp/wiki18 FIRST=40 AUDIT=200 bash council.sh

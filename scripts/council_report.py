@@ -89,6 +89,12 @@ class Questions:
         """x minus y in points on the questions that both have, with its interval."""
         return self.points(100 * (self.right[(m, w, *x)] - self.right[(m, w, *y)]))
 
+    def side_by_side(self, m, w, x, y):
+        """The right answers of both (%), on the same questions as diff."""
+        a, b = self.right[(m, w, *x)], self.right[(m, w, *y)]
+        ok = ~np.isnan(a) & ~np.isnan(b)
+        return [pct(a[ok]), pct(b[ok])]
+
     def points(self, d):
         seen = ~np.isnan(d)
         n = seen[self.draws].sum(1)
@@ -158,13 +164,14 @@ def against(qs, models, mine, rival, title, words=None, both=True):
             if q.there(m, mine) and q.there(m, rival):
                 w, p = q.diff(m, W, mine, rival), q.diff(m, P, mine, rival)
                 w40, p00 = w40 + [w[0]], p00 + [p[0]]
-                rows.append([TITLES.get(q.name, q.name), m, ci(w), "+" if w[0] >= 3 else "LOSES" if w[0] <= -3 else "level", ci(p), "fine" if p[0] >= -2 else "under -2"])
+                rows.append([TITLES.get(q.name, q.name), m, *q.side_by_side(m, W, mine, rival), ci(w), "+" if w[0] >= 3 else "LOSES" if w[0] <= -3 else "level",
+                             *q.side_by_side(m, P, mine, rival), ci(p), "fine" if p[0] >= -2 else "under -2"])
     if not rows:
         return []
     good, bad, fine = sum(x >= 3 for x in w40), sum(x <= -3 for x in w40), sum(x >= -2 for x in p00)
     holds = good >= 4 and not bad and (fine >= 4 or not both)
     says = "" if not words else f" -> {len(rows)} of 6 cells so far: open" if len(rows) < 6 else f" -> {words[0] if holds else words[1]}"
-    return [title, ""] + table(["set", "model", "40 % wrong", "", "KB as it is", ""], rows) + [
+    return [title, ""] + table(["set", "model", f"40 % wrong: {mine[0]}", rival[0], "difference", "", f"KB as it is: {mine[0]}", rival[0], "difference", ""], rows) + [
         f"40 % wrong: {good} at +3 or above, {bad} at -3 or below. KB as it is: {fine} at -2 or above.{says}", ""]
 
 
