@@ -33,6 +33,9 @@ Fixed on 2 January 2027, 00:47, before any result of E5, of 2bx without thinking
 against the same agent: neither thinks, or both do
 E6  E5 word for word, and neither thinks. (Known by then: with Qwen3-14B 2dn is 17.8, 8.7 and 12.3 points above 2b with 40 % wrong, and 1.6, 2.7 and 2.0
     below it with the KB as it is.)
+Fixed on 2 January 2027, 02:20, before any result on a question after the first 300 and on any of MuSiQue (unseen.sh)
+      E5 and E6 are read again, word for word, on the questions 301 to 1,000 of the three sets. That decides; the first 300 were in view when the council was
+      made. MuSiQue (552 questions, no one has looked at any) by itself: 2dn minus 2b, 40 % wrong: from +3 with both models; the KB as it is: none under -6
 """
 import argparse
 import json
@@ -268,11 +271,12 @@ def readings(qs, models, chain, what="the first questions"):
     show = lambda v: ", ".join(f"{x:+.1f}" for x in v) or "-"
     mean = lambda group, a, b: f"mean {ci(mean_of(group, a, b))}" if group else "-"
     word = lambda v, n, yes, good, bad: (good if yes else bad) if len(v) == n else f"open, {len(v)} of {n} cells so far"
-    L += [f"The readings on {what} (the score: right minus wrong, \"unknown\" counts 0):", "",
-          f"E1  2WikiMultiHopQA, every type of question, 40 % wrong, against the thinking agent: {show(two)}; {mean(c1, MINE, THINKER)} -> {word(two, 2, e1, 'better', 'not better')} (from +3 with both models)",
-          f"E2  one fact, 40 % wrong, against the thinking agent: {show(one)}; {mean(c2, MINE, THINKER)} -> {word(one, 4, e2, 'not worse', 'worse')} (a mean from -2, none under -10)",
-          f"E3  the KB as it is, against the same agent without a council: {show(price)}; {mean(c3, MINE, SAME)} -> {word(price, 6, e3, 'no price', 'a price')} (a mean from -2, none under -6)",
-          f"-> {'GO' if e1 and e2 and e3 else 'NO GO'}" if full else "-> open", ""]
+    L += [f"The readings on {what} (the score: right minus wrong, \"unknown\" counts 0):", ""]
+    if two or one or price:                                        # unseen.sh does not run 2d
+        L += [f"E1  2WikiMultiHopQA, every type of question, 40 % wrong, against the thinking agent: {show(two)}; {mean(c1, MINE, THINKER)} -> {word(two, 2, e1, 'better', 'not better')} (from +3 with both models)",
+              f"E2  one fact, 40 % wrong, against the thinking agent: {show(one)}; {mean(c2, MINE, THINKER)} -> {word(one, 4, e2, 'not worse', 'worse')} (a mean from -2, none under -10)",
+              f"E3  the KB as it is, against the same agent without a council: {show(price)}; {mean(c3, MINE, SAME)} -> {word(price, 6, e3, 'no price', 'a price')} (a mean from -2, none under -6)",
+              f"-> {'GO' if e1 and e2 and e3 else 'NO GO'}" if full else "-> open", ""]
     c5, c6 = cells(MINE, THINKER, (W,), ("musique",)), cells(MINE, SAME, (P,), ("musique",))
     if c5:
         v = of("thinker", c5)
@@ -285,14 +289,27 @@ def readings(qs, models, chain, what="the first questions"):
               + word(screen, 12, from_mean(screen, -10), "as good", "not as good") + " (a mean from -2, none under -10)", ""]
     for tag, over, plain, wide, k, kw, text in (("E5", OVER, THINKER, WIDE, "over", "over text", "both think"), ("E6", ("2dn", False), SAME, MORE_TEXT, "under", "under text", "neither thinks")):
         c7, c8, c9 = cells(over, plain, (W,), MAIN), cells(over, plain, (P,), MAIN), cells(over, wide, (W,), MAIN)
+        c10, c11 = cells(over, plain, (W,), ("musique",)), cells(over, plain, (P,), ("musique",))
+        new = [] if not c10 else [f"{tag} on MuSiQue, which nobody has looked at ({text}; 2dn minus 2b): 40 % wrong {show(of(k, c10))}; {mean(c10, over, plain)} (from +3 with both models)   |   "
+                                  f"the KB as it is {show(of(k, c11))} (none under -6) -> " + word(of(k, c10), 2, min(of(k, c10)) >= 3 and min(of(k, c11)) >= -6, "here, too", "not here"), ""]
         if not c7:
+            L += new
             continue
         x, y, m7, m9 = of(k, c7), of(k, c8), mean_of(c7, over, plain), mean_of(c9, over, wide) if c9 else None
         yes = m7[0] >= 3 and m7[1] > 0 and min(x) >= -6 and np.mean(y) >= -2 and min(y) >= -6 and m9 is not None and m9[1] > 0
         done = len(x) == 6 and len(c9) == 6
         L += [f"{tag}  does the council raise the same agent ({text}; 2dn minus 2b): 40 % wrong {show(x)}; mean {ci(m7)} (from +3, above 0, none under -6)   |   the KB as it is {show(y)}; "
               f"{mean(c8, over, plain)} (from -2, none under -6)   |   40 % wrong, against ten passages a find (2bx) {show(of(kw, c9))}; {mean(c9, over, wide)} (above 0) -> "
-              + (("it does" if yes else "it does not") if done else f"open, {len(x)} of 6 cells so far, {len(c9)} of 6 against 2bx"), ""]
+              + (("it does" if yes else "it does not") if done else f"open, {len(x)} of 6 cells so far, {len(c9)} of 6 against 2bx"), "", *new]
+    fix, cut = ("2dn", False), ("2dx", False)                         # E7: fixed for the questions after the first 300, printed for the first, too
+    c12, c13 = cells(fix, cut, (W,), MAIN), cells(fix, cut, (P,), MAIN)
+    if c12:
+        each = lambda group: show([duel(q, m, w, fix, cut)[0][0] for q, m, w in group])
+        m12, m13 = mean_of(c12, fix, cut), mean_of(c13, fix, cut)
+        tell = "to correct is better" if m12[1] > 0 else "to delete is better" if m12[2] < 0 else "as good as each other" if m12[1] >= -3 and m12[2] <= 3 else "cannot be told"
+        cheap = "to correct costs more" if m13[2] < 0 else "to delete costs more" if m13[1] > 0 else "no difference to be seen"
+        L += [f"E7  to correct or only to delete (neither thinks; 2dn minus 2dx): 40 % wrong {each(c12)}; mean {ci(m12)} (the same: both ends within 3) -> {word(c12, 6, True, tell, '')}   |   "
+              f"the KB as it is {each(c13)}; mean {ci(m13)} -> {word(c13, 6, True, cheap, '')}", ""]
     # right answers only: both have to answer; and the rule of the first council
     rows, means = [], []
     for q, m in have(MUST, FORCED):
@@ -460,11 +477,14 @@ class Facts:
             return "said to be not certain, the true object " + ("among those shown" if there else "not there")
         return ("the true object" if fits else "another object") + (" beside the KB's" if did == "both" else "")
 
-    def ask_same(self, url, model, models):
-        """Another name than the true one, or another thing? For the tables only. models: whose councils ("x": all there are)."""
+    def ask_same(self, url, model, models, at=None):
+        """Another name than the true one, or another thing? For the tables only. models: whose councils ("x": all there are); at: which
+        corpora and worlds ("own/w40"), all when none is given: another job of the same model may be at work in the others."""
         helper = None
         for corpus in ("own", "wiki18"):
             for w in (W, P):
+                if at and f"{corpus}/{w}" not in at:
+                    continue
                 for m in sorted(os.listdir(os.path.join(self.root, corpus, w))) if os.path.isdir(os.path.join(self.root, corpus, w)) else []:
                     if m not in models and models != ["x"]:                  # another job may be at work there
                         continue
@@ -707,7 +727,7 @@ def asked(sets, a):
     for q in sets:
         for c, think in (x.split(":") for x in a.want if x.startswith("2d")):
             for m in a.models:
-                for w in (P, W):
+                for w in a.worlds or (P, W):
                     if not any(r["council"] for r in q.recs.get((m, w, c, think == "on"), {}).values()):
                         print(f"[council] try, {q.name}, {w}, {c}, thinking {think}: the council was never asked")
                         bad += 1
@@ -731,18 +751,20 @@ def main():
     ap.add_argument("--has", nargs=4, metavar=("SET", "MODEL", "COND", "on|off"))
     ap.add_argument("--try", dest="small", action="store_true")
     ap.add_argument("--want", nargs="*", default=[])
+    ap.add_argument("--worlds", nargs="*", help="after a small try: the worlds that were run")
     ap.add_argument("--same", nargs=2)
+    ap.add_argument("--at", nargs="*", help="with --same: corpus/world")
     ap.add_argument("--needed", action="store_true")
     a = ap.parse_args()
     if a.same:
-        return Facts(a.checks, None, a.kg, a.wrong_seed).ask_same(*a.same, a.models)
+        return Facts(a.checks, None, a.kg, a.wrong_seed).ask_same(*a.same, a.models, a.at)
     facts, sets, where_from = dict(x.split("=", 1) for x in a.facts), [], {}
     for x in a.set:
         name, where = x.split("=", 1)
         if a.has and name != a.has[0]:
             continue
         data, split, roots = where.split(":", 2)
-        skip = cut(name, a.skip)
+        skip = 0 if name == "musique" else cut(name, a.skip)                 # nobody has looked at any question of MuSiQue
         R.sample = lambda *x, **k: sample(*x, **k)[skip:]
         q = R.Questions(name, data, split, roots.split(","), cut(name, a.first), a.seed, [a.has[1]] if a.has else a.models)
         q.data = {r["qid"]: r for r in read_jsonl(os.path.join(data, "questions.jsonl")) if r["qid"] in q.at}

@@ -626,7 +626,34 @@ That leaves one question, and it was fixed that evening, before any agent had th
 E1 held an agent without thinking against one that thinks. E5 and E6 hold an agent only against itself: neither thinks, or both do. That E1 and E3 failed
 stays part of the result.
 
+*What came out* (2 January 2027, the first 300 questions, both models; the cells in the order 2WikiMultiHopQA, PopQA, SimpleQuestions, first
+Qwen3-14B, then Qwen3-32B). E5: with 40 % wrong +0.4, +6.3, +8.0, +9.8, +1.3, -0.7, mean +4.2; the KB as it is, mean +0.4; against `2bx`, mean +4.3: it
+does, but three of the six cells are about zero, and by right answers alone the mean is +1.4. E6: with 40 % wrong +17.8, +8.7, +12.3, +25.4, +10.3, +14.3,
+mean +14.8; the KB as it is, mean -1.8, just inside the line; against `2bx`, mean +13.7: it does. E1 to E4 failed with Qwen3-32B as well (E1 -11.4).
+
     THINK=2dn,2dx,2bx MORE=2bx bash council2.sh    # E5 and E6: what is there already is not run again. 2dx is printed next to 2dn and read for nothing
+
+*Two jobs for one model.* The sets that search the same passages share what the council has heard, so they stay in one job; the others can go into
+another that runs at the same time, started some minutes later: `BENCHES="2wiki 2wiki_cmp"` and `BENCHES="popqa simpleq"`, each with a `LOG_DIR` of its
+own. The same goes for `WORLDS=w40` and `WORLDS=p00`. When all are done, `REPORT_ONLY=1 bash council2.sh` prints the tables of everything.
+
+*On new questions* (`unseen.sh`; fixed on 2 January 2027, before any of them was run). The first 300 questions of each set were in view when the council
+was made, so they cannot settle whether it works:
+
+| | what is read | |
+|---|---|---|
+| E5, E6 | The same, word for word, on the questions 301 to 1,000 of the three sets. | This decides. |
+| MuSiQue | Its 552 questions, of which nobody has looked at any: `2dn` minus `2b`, both think (E5) or neither does (E6). | 40 % wrong: from +3 with both models. The KB as it is: none under -6. Otherwise nothing is claimed beyond the three sets. |
+| E7 | Is it enough to delete? `2dn`, which puts the right object in, minus `2dx`, which only takes the wrong one out; neither thinks; the questions 301 to 1,000, six cells. Fixed on 2 January 2027, before any of these questions was run; on the first 300 it was +0.8 with 40 % wrong and -1.7 with the KB as it is. | 40 % wrong: the interval of the mean above 0, to correct is better; below 0, to delete is better; both ends within 3 points, as good as each other. The KB as it is: an interval below 0, to correct costs more. |
+
+    PART=1 MODELS=Qwen/Qwen3-32B LOG_DIR=$PWD/logs/unseen_1 bash unseen.sh    # 2WikiMultiHopQA, 40 % wrong
+    PART=2 MODELS=Qwen/Qwen3-32B LOG_DIR=$PWD/logs/unseen_2 bash unseen.sh    # the same, the KB as it is
+    PART=3 MODELS=Qwen/Qwen3-32B LOG_DIR=$PWD/logs/unseen_3 bash unseen.sh    # PopQA, SimpleQuestions and MuSiQue, 40 % wrong
+    PART=4 MODELS=Qwen/Qwen3-32B LOG_DIR=$PWD/logs/unseen_4 bash unseen.sh    # the same, the KB as it is
+    REPORT_ONLY=1 bash unseen.sh                                              # the tables and readings of everything, a CPU is enough
+
+No two parts write the same file, so all of them may run at the same time, started some minutes apart, once `council2.sh` is done with the model. Only what
+E5 to E7 compare is run: `2b`, where it is missing, `2dn` and `2bx`, and without thinking `2dx`. `SIDE=off` runs only what E6 and E7 need.
 
 E2 to E4 go by the mean because one cell says little: with 300 questions the interval between two different agents is about 9 points to
 each side, and about 5 between the same agent with and without a council (worked out from the intervals of the first council's run).
@@ -638,6 +665,37 @@ wrong fact were found out, that would bring the thinking agent 3 points of the w
 and E3 together: go. The first 300 chain questions and the first 300 of PopQA and SimpleQuestions are the ones this version was made on,
 so they only say whether it is worth going on. What counts are the same readings on questions nobody has looked at: `FIRST=1000` runs
 them, with the opponents where they are missing, and prints their tables apart.
+
+*When the passages are wrong, too* (`both.sh`; fixed on 2 January 2027, before its first run). So far the passages were right wherever the KB was wrong,
+so a council that simply believes the passages would have done as well. Here the page of an entity states 40 % of the KB's facts about it wrongly
+(`gaps/misstated.py`), by errors that have nothing to do with the KB's: in one world only the passages are wrong, in the other both are. The
+council is not told; it finds out what each witness is worth as before. What kind of thing a page is about and how its subject is called stay right.
+On the pages of 2WikiMultiHopQA the right object is named for 93 % of the facts the chain questions need; 41 % of these are stated wrongly, and then
+the right object is gone from the page in 98 % of the cases.
+
+| | what is read | |
+|---|---|---|
+| E8a | Only the passages are wrong: does the council spoil a KB that is right? `2dn` minus `2b`, neither thinks, the score, the first 300 questions of each set, both models, six cells. | A mean from -2 and none under -6: it does not. Otherwise it does, and the claim is made for passages that are right. |
+| E8b | Both are wrong: the same difference. | A mean from +3 with its interval above 0, none under -6: it still helps. Otherwise nothing is claimed there. |
+
+    MODELS=Qwen/Qwen3-14B LOG_DIR=$PWD/logs/both_14 bash both.sh     # in the tables "the KB as it is" is E8a's world and "40 % wrong" that of E8b
+
+The line that begins with E6 has both numbers. `2dx`, and both agents with thinking, are printed next to it and read for nothing.
+
+*A second family of models* (fixed on 2 January 2027, before any run of a council with these models). All of the above is Qwen3. The same council, with the
+same texts and the same numbers, under agents that are Gemma 4 12B and 31B, which also serve as its reader and its memory; the judge stays. Without
+thinking, since there is no switch for it here:
+
+| | what is read | |
+|---|---|---|
+| E9 | E6 word for word with these two models in place of the two of Qwen3: the first 300 questions of each set, `2dn` minus `2b`, the score, six cells. | The same rule. When it is met, the check is said to help in two families; otherwise the claim is made for Qwen3 alone, and the numbers are given. |
+
+    MODELS=google/gemma-4-12B-it MINE=2dn ALSO=2dx RIVALS=off:2b THINK= MORE=2bx LOG_DIR=$PWD/logs/c2_g12 bash council2.sh
+    MODELS=google/gemma-4-31B-it MINE=2dn ALSO=2dx RIVALS=off:2b THINK= MORE=2bx LOG_DIR=$PWD/logs/c2_g31 bash council2.sh     # at the same time, if you like
+    MODELS="google/gemma-4-12B-it google/gemma-4-31B-it" REPORT_ONLY=1 LOG_DIR=$PWD/logs/c2_g bash council2.sh                    # both
+
+*The judge, checked by a person.* The judge is of the same family as the agents. `python scripts/judge_sample.py` prints about 100 answers it was asked about, as
+many it accepted as it rejected, without its verdicts; these are in the last line, in base64.
 
 Is it enough to delete? `2dx` is the same council that only takes out what it holds for wrong and puts nothing in; `2dn` puts the right
 object in its place and leaves gaps alone; `2d` does both. The report says for each of them, and for thinking, how much of what the wrong

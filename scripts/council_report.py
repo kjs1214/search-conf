@@ -332,7 +332,7 @@ def small_try(sets, a):
         for x in a.want:
             c, think = x.split(":")
             for m in a.models:
-                for w in (P, W):
+                for w in getattr(a, "worlds", None) or (P, W):
                     v = q.right.get((m, w, c, think == "on"))
                     n = 0 if v is None else int((~np.isnan(v)).sum())
                     cells += 1

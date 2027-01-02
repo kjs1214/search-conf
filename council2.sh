@@ -19,6 +19,9 @@
 # BENCHES=musique FIRST=552 bash council2.sh  a set nobody has looked at: the 552 questions of MuSiQue whose two facts are in the KB (scripts/musique_data.py)
 # MODELS="Qwen/Qwen3-14B" BENCHES=popqa bash council2.sh     one model, one set. Two jobs with a model each may run at the same time, started some
 #                                             minutes apart; then REPORT_ONLY=1 for the tables of both
+# WORLDS=w40 bash council2.sh                 only with 40 % of the facts wrong (p00: only the KB as it is). Jobs of one model that share no set of passages
+#                                             (2wiki and 2wiki_cmp search one, the others another) or no world write no file twice and may run at the same time
+# ONLY_NEW=1 FIRST=1000 bash council2.sh      only the questions after the first 300: unseen.sh
 # What is read from the tables was fixed before the first run: README, "The second council", E1 to E4.
 set -uo pipefail
 cd "$(dirname "$0")"
@@ -29,7 +32,7 @@ unset DATA_DIR RUNS_DIR KB_DIR CORPORA CONDS N RETRIEVER_PORT BENCH
 export LOG_DIR
 mkdir -p "$LOG_DIR"
 exec > >(tee -a "$LOG_DIR/council2_$(date +%m%d_%H%M).log") 2>&1
-LEVEL=40; WORLDS="w$LEVEL p00"
+LEVEL=40; WORLDS=${WORLDS:-"w$LEVEL p00"}
 BENCHES=${BENCHES:-"2wiki 2wiki_cmp popqa simpleq"}
 FOLDER=${COUNCIL2_DIR:-$ROOT/runs_council2}
 ONCE=${COUNCIL_DIR:-$ROOT/runs_council}                                                          # the first council: read, never written
@@ -39,22 +42,27 @@ DROP_SEED=${DROP_SEED:-1}; WRONG_SEED=${WRONG_SEED:-1}
 FIRST=${FIRST:-300}                   # of the 1,000 questions the other jobs sampled from each set, how many are run here
 SEEN=${SEEN:-300}                     # the questions the first council was run on: what was changed since, was changed with them in view
 [ "$BENCHES" = musique ] && SEEN=$FIRST    # nobody has looked at any of these: one table
-MINE=2d; ALSO=${ALSO-2dx,2dn,2dg,2do} # the method; only deleting; correcting without filling; the same that has to answer; an agent that is shown only the KB's part
+ONLY_NEW=${ONLY_NEW:-}                # only the questions after the first $SEEN (of MuSiQue all of them), and only their tables
+MINE=${MINE-2d}; ALSO=${ALSO-2dx,2dn,2dg,2do} # the method; only deleting; correcting without filling; the same that has to answer; an agent that is shown only the KB's part
 RIVALS=${RIVALS-"off:2b on:2b on:2bg"}          # its opponents (off: without thinking, on: with). Made here only where the other jobs do not have them
 if [ -n "${REST:-}" ]; then THINK=${THINK-2d,2bx}; MORE=${MORE-2df,2dh,2d1,2dk,2dq,2no}; else THINK=${THINK:-}; MORE=${MORE:-}; fi
 AUDIT=${AUDIT:-600}                   # facts of the KB, picked at random, on which the witnesses are tested first
 COUNCIL_WORKERS=${COUNCIL_WORKERS:-64}
+RUNNER=${RUNNER:-scripts/council2_run.py}        # what runs the episodes; another world of the passages has a runner of its own, and a folder of its own
 T0=$SECONDS; FAIL=0
 step () { echo; echo "######## $1  ($(date '+%m-%d %H:%M'), $(( (SECONDS - T0) / 60 )) min)"; }
 stop () { echo "[council2] STOP: $1"; exit 1; }
 names () { local m; for m in "$@"; do tag_of "$m"; done; }
 for b in $BENCHES; do case $b in 2wiki|2wiki_cmp|popqa|simpleq|musique) ;; *) stop "no set named $b (2wiki, 2wiki_cmp, popqa, simpleq, musique)";; esac; done
 for r in $RIVALS; do case $r in off:2b|off:2bg|on:2b|on:2bg) ;; *) stop "no opponent named $r (off:2b, off:2bg, on:2b, on:2bg)";; esac; done
+for w in $WORLDS; do case $w in w$LEVEL|p00) ;; *) stop "no world named $w (w$LEVEL, p00)";; esac; done
 case "${THINK:+on:}$RIVALS" in *on:*) for m in $MODELS; do case "$m" in *Qwen3-*) ;; *) stop "$m has no thinking mode to switch: RIVALS=off:2b THINK= bash council2.sh";; esac; done;; esac
 world () { case $1 in p00) echo "--drop 0 --drop-seed $DROP_SEED";; *) echo "--wrong $LEVEL --wrong-seed $WRONG_SEED";; esac; }
 data_of () { case $1 in 2wiki) echo data;; 2wiki_cmp) echo data_types;; *) echo "data_$1";; esac; }
 split_of () { case $1 in 2wiki*) echo "$SPLIT";; *) echo test;; esac; }
 port_for () { case $1 in 2wiki*) echo 8100;; *) echo 8101;; esac; }
+seen_of () { if [ "$1" = musique ]; then echo 0; else cut_to "$1" "$SEEN"; fi; }                            # nobody has looked at MuSiQue
+new_only () { [ -n "$ONLY_NEW" ] && [ "$FIRST" -gt "$SEEN" ]; }
 cut_to () { if [ "$1" = 2wiki_cmp ]; then echo $(( ($2 * 835 + 999) / 1000 )); else echo "$2"; fi; }     # set, questions: as many of the other types as the benchmark has for so many chains
 
 agents () {       # folder, off or on (thinking), model, set, world, conditions, then options
@@ -63,7 +71,7 @@ agents () {       # folder, off or on (thinking), model, set, world, conditions,
   [ "$2" = on ] && more+=(--thinking)
   case "$4,$2,$5" in 2wiki_cmp,off,p00|musique,off,p00) no_closed=;; esac      # once: what the model answers without any source (the other sets have it)
   # shellcheck disable=SC2046
-  "$PY" scripts/council2_run.py ${more[@]+"${more[@]}"} --council "$1/checks/$corpus/$5/$(tag_of "$3")" --audit "$AUDIT" \
+  "$PY" "$RUNNER" ${more[@]+"${more[@]}"} --council "$1/checks/$corpus/$5/$(tag_of "$3")" --audit "$AUDIT" \
     --data "$(data_of "$4")" --corpus own --retriever "http://localhost:$(port_for "$4")" --model "$3" --out "$1/$2/$4/$5/$(tag_of "$3")" \
     --base-url "http://localhost:$PORT/v1" --conds "$6" --n "$(cut_to "$4" 1000)" --first "$(cut_to "$4" "$FIRST")" --split "$(split_of "$4")" --seed "$SEED" \
     --topk "$TOPK" --budget "$BUDGET" --workers "$COUNCIL_WORKERS" --flat $no_closed $(world "$5") "${@:7}"
@@ -87,7 +95,7 @@ report () {       # folder, then options
 tables () {       # all of them, and at the end once more what decides
   local out=$1/report_council2.md seen=$FIRST; [ "$FIRST" -gt "$SEEN" ] && seen=$SEEN
   # shellcheck disable=SC2046,SC2086
-  report "$1" --mine "$1" --models $(names $MODELS) --first "$seen" --out "$out" || return 1
+  new_only || report "$1" --mine "$1" --models $(names $MODELS) --first "$seen" --out "$out" || return 1
   if [ "$FIRST" -gt "$SEEN" ]; then
     echo; echo "==== THE QUESTIONS NOBODY HAS LOOKED AT ===="
     # shellcheck disable=SC2046,SC2086
@@ -133,8 +141,9 @@ one_model () {    # folder, off or on, model, conditions, and "missing" when onl
   local f=$1 x=$2 m=$3 c=$4 b w t skip; t=$(tag_of "$m")
   for b in $BENCHES; do
     skip=()
+    if new_only; then skip=(--skip "$(seen_of "$b")"); fi
     if [ -n "${5:-}" ]; then
-      if [ "$FIRST" -gt "$SEEN" ] && report "$f" --models "$t" --first "$SEEN" --has "$b" "$t" "$c" "$x"; then skip=(--skip "$(cut_to "$b" "$SEEN")"); fi     # those are there
+      if [ "$FIRST" -gt "$SEEN" ] && [ -z "$ONLY_NEW" ] && report "$f" --models "$t" --first "$SEEN" --has "$b" "$t" "$c" "$x"; then skip=(--skip "$(seen_of "$b")"); fi     # those are there
       if report "$f" --models "$t" --first "$FIRST" ${skip[@]+--skip "$SEEN"} --has "$b" "$t" "$c" "$x"; then
         echo "[council2] $b: the answers of $c, thinking $x, for $t are there already"; continue
       fi
@@ -150,14 +159,15 @@ one_model () {    # folder, off or on, model, conditions, and "missing" when onl
   done
 }
 grade () {        # folder, judge, model
-  local b
+  local b w at=()
+  for b in $BENCHES; do for w in $WORLDS; do case $b in 2wiki*) at+=("own/$w");; *) at+=("wiki18/$w");; esac; done; done
   for b in $BENCHES; do
     judge "$1" "$2" "$3" "$b" --is-complete && { echo "[judge] $b: complete"; continue; }
     serve "$2" || { echo "[judge] FAILED (server)"; FAIL=1; return; }
     judge "$1" "$2" "$3" "$b" || judge "$1" "$2" "$3" "$b" || FAIL=1
   done
   if llm_ready && [ "$CUR" = "$2" ]; then      # for the tables: names the council put in, held against the true ones
-    "$PY" scripts/council2_report.py --models "$(tag_of "$3")" --checks "$1/checks" --kg data/kg --wrong-seed "$WRONG_SEED" --same "http://localhost:$PORT/v1" "$2" || FAIL=1
+    "$PY" scripts/council2_report.py --models "$(tag_of "$3")" --checks "$1/checks" --kg data/kg --wrong-seed "$WRONG_SEED" --same "http://localhost:$PORT/v1" "$2" --at "${at[@]}" || FAIL=1
   fi
 }
 called () { case $1 in "$MINE"|"$MINE,"*) echo "THE SECOND COUNCIL ($1)";; *) echo "$1";; esac; }
@@ -167,7 +177,7 @@ stage () {        # "off:conditions" or "on:conditions", "+" before those of whi
     for part in $1; do
       only=; case $part in +*) only=missing; part=${part#+};; esac
       x=${part%%:*}; c=${part#*:}
-      step "$(tag_of "$m"), thinking $x: $(called "$c")${only:+, the opponent, where it is missing}, the first $FIRST questions of each set"
+      step "$(tag_of "$m"), thinking $x: $(called "$c")${only:+, the opponent, where it is missing}, $(if new_only; then echo "questions $((SEEN + 1)) to"; else echo "the first"; fi) $FIRST$(new_only || echo " questions") of each set"
       one_model "$FOLDER" "$x" "$m" "$c" $only
     done
     step "judge $(tag_of "$JUDGE"): the answers of $(tag_of "$m")"
@@ -187,7 +197,8 @@ if [ -z "${NO_TRY:-}" ]; then
     for r in $RIVALS; do one_model "$f" "${r%%:*}" "$one" "${r#*:}" missing; done
     [ -z "$THINK" ] || one_model "$f" on "$one" "$THINK"
     grade "$f" "$one" "$one"
-    report "$f" --models "$(tag_of "$one")" --first 2 --try --want "${want[@]}" || FAIL=1
+    # shellcheck disable=SC2086
+    report "$f" --models "$(tag_of "$one")" --first 2 --try --want "${want[@]}" --worlds $WORLDS || FAIL=1
     stop_llm; exit $FAIL ) > "$LOG_DIR/council2_try.log" 2>&1 \
     || { tail -n 60 "$LOG_DIR/council2_try.log"; stop "the small try failed (above: the last lines of its log)"; }
   grep -E "^\[council\] try" "$LOG_DIR/council2_try.log" | tail -n 5
